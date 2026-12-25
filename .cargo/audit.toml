@@ -1,0 +1,8 @@
+[advisories]
+ignore = [
+    # SQLite before 3.54 can leak its own memory from a hostile database file.
+    # Both of the app's databases are in its private storage, and it opens no
+    # others. mln-rs 0.0.28 doesn't take the fixed rusqlite 0.41 yet: remove
+    # this when it does, and before the app ever opens a file it was given.
+    "RUSTSEC-2026-0459",
+]

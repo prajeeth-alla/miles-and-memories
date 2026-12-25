@@ -1,0 +1,51 @@
+[workspace]
+resolver = "3"
+members = ["apps/mobile", "backend/api", "crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+
+[workspace.dependencies]
+mm-domain = { path = "crates/domain" }
+mm-offline-storage = { path = "crates/offline-storage" }
+mm-map-core = { path = "crates/map-core" }
+mm-api-client = { path = "crates/api-client" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+uuid = { version = "1", features = ["v7"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+
+# Size first: the map renderer and Skia dominate, and neither is limited by
+# the speed of our own code (docs/phase-0/binary-size.md).
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Test builds of the app: near release speed and size, in a fraction of the time.
+[profile.preview]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+debug-assertions = true
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 1

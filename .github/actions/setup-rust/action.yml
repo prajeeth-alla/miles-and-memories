@@ -1,0 +1,25 @@
+name: Set up Rust
+description: The toolchain that rust-toolchain.toml pins, its cache, and the libraries that a Linux build needs.
+inputs:
+  cache-key:
+    description: Tells jobs with different builds apart.
+    required: true
+  cache-directory:
+    description: The target directory to cache.
+    default: target
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y -q --no-install-recommends libfontconfig-dev libegl1 libgles2 libgl1-mesa-dri
+    - shell: bash
+      # Installs the toolchain, its components and targets.
+      run: rustup toolchain install
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: ${{ inputs.cache-key }}
+        workspaces: ". -> ${{ inputs.cache-directory }}"
+        save-if: ${{ github.event_name != 'pull_request' }}

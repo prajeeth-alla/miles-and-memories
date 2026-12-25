@@ -1,0 +1,251 @@
+import { Theme } from "theme.slint";
+import { Button, Caption, IconButton, Label, ProgressBar, Sheet, Title } from "components.slint";
+import { PointerPhase, RegionItem } from "models.slint";
+
+export component MapPage inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    in property <image> frame;
+    in property <[RegionItem]> regions;
+    in property <string> estimate;
+    in property <bool> can-download;
+    in property <string> problem;
+    in-out property <bool> offline;
+    in-out property <bool> naming;
+    in-out property <bool> downloads-open;
+
+    callback pointer(int, PointerPhase, length, length);
+    callback pinch(length, length, length, length, float, angle);
+    callback pinch-end;
+    callback zoom(length, length, float);
+    callback resized(length, length);
+    callback offline-changed(bool);
+    callback downloads-opened;
+    callback download;
+    callback set-downloading(int, bool);
+    callback delete-region(int);
+    callback save-place(string);
+
+    background: #e8e4da;
+
+    property <length> map-width: self.width;
+    property <length> map-height: self.height;
+    changed map-width => { root.resized(root.map-width, root.map-height); }
+    changed map-height => { root.resized(root.map-width, root.map-height); }
+    init => { root.resized(root.map-width, root.map-height); }
+
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.frame;
+        image-fit: fill;
+        accessible-role: image;
+        accessible-label: @tr("Map. Saved places are also listed on the home page.");
+    }
+
+    gesture := ScaleRotateGestureHandler {
+        property <float> last-scale: 1;
+        property <angle> last-rotation;
+        property <Point> last-center;
+        started => {
+            self.last-scale = 1;
+            self.last-rotation = 0deg;
+            self.last-center = self.center;
+        }
+        updated => {
+            root.pinch(self.center.x, self.center.y, self.center.x - self.last-center.x, self.center.y - self.last-center.y,
+                self.scale / self.last-scale, self.rotation - self.last-rotation);
+            self.last-scale = self.scale;
+            self.last-rotation = self.rotation;
+            self.last-center = self.center;
+        }
+        ended => { root.pinch-end(); }
+        cancelled => { root.pinch-end(); }
+
+        TouchArea {
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) {
+                    root.pointer(0, PointerPhase.down, self.mouse-x, self.mouse-y);
+                } else if (event.kind == PointerEventKind.up) {
+                    root.pointer(0, PointerPhase.up, self.mouse-x, self.mouse-y);
+                } else if (event.kind == PointerEventKind.cancel) {
+                    root.pointer(0, PointerPhase.cancel, self.mouse-x, self.mouse-y);
+                }
+            }
+            moved => { root.pointer(0, PointerPhase.move, self.mouse-x, self.mouse-y); }
+            scroll-event(event) => {
+                root.zoom(self.mouse-x, self.mouse-y, event.delta-y / 120px);
+                accept
+            }
+        }
+    }
+
+    // What the map's data requires, on the map.
+    Rectangle {
+        x: 8px;
+        y: root.height - self.height - 8px;
+        width: attribution.preferred-width + 12px;
+        height: attribution.preferred-height + 6px;
+        border-radius: 6px;
+        background: #ffffffc0;
+        attribution := Text {
+            text: "OpenFreeMap © OpenMapTiles Data from OpenStreetMap";
+            font-size: 0.68rem;
+            color: Theme.ink;
+        }
+    }
+
+    if root.problem != "" || root.offline: Rectangle {
+        y: root.top-inset + 12px;
+        x: 16px;
+        width: min(root.width - 96px, chip.preferred-width);
+        height: chip.preferred-height;
+        border-radius: 16px;
+        background: root.problem != "" ? Theme.sunset : Theme.sea;
+        chip := HorizontalLayout {
+            padding: 10px;
+            padding-left: 16px;
+            padding-right: 16px;
+            Text {
+                text: root.problem != "" ? root.problem : @tr("Offline: showing downloaded maps");
+                color: white;
+                font-size: 0.9rem;
+                overflow: elide;
+            }
+        }
+    }
+
+    VerticalLayout {
+        x: root.width - self.width - 16px;
+        y: root.top-inset + 12px;
+        width: Theme.touch;
+        height: self.preferred-height;
+        spacing: 12px;
+        IconButton {
+            floating: true;
+            highlighted: root.offline;
+            icon: root.offline ? @image-url("icons/signal-off.svg") : @image-url("icons/signal.svg");
+            label: root.offline ? @tr("Use the internet again") : @tr("Use downloaded maps only");
+            clicked => {
+                root.offline = !root.offline;
+                root.offline-changed(root.offline);
+            }
+        }
+        IconButton {
+            floating: true;
+            icon: @image-url("icons/download.svg");
+            label: @tr("Offline maps");
+            clicked => {
+                root.downloads-open = true;
+                root.downloads-opened();
+            }
+        }
+        IconButton {
+            floating: true;
+            icon: @image-url("icons/plus.svg");
+            label: @tr("Zoom in");
+            clicked => { root.zoom(root.width / 2, root.height / 2, 1); }
+        }
+        IconButton {
+            floating: true;
+            icon: @image-url("icons/minus.svg");
+            label: @tr("Zoom out");
+            clicked => { root.zoom(root.width / 2, root.height / 2, -1); }
+        }
+    }
+
+    Sheet {
+        width: 100%;
+        height: 100%;
+        open: root.downloads-open;
+        bottom-inset: root.bottom-inset + Theme.margin;
+        dismissed => { root.downloads-open = false; }
+
+        Title { text: @tr("Offline maps"); }
+        Caption { text: root.estimate; }
+        Button {
+            text: @tr("Download this area");
+            icon: @image-url("icons/download.svg");
+            enabled: root.can-download && !root.offline;
+            clicked => { root.download(); }
+        }
+        for region in root.regions: VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 4px;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Label { text: region.name; font-weight: 600; }
+                    Caption { text: region.status; }
+                }
+                if !region.complete: IconButton {
+                    icon: region.active ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
+                    label: region.active ? @tr("Pause {}", region.name) : @tr("Resume {}", region.name);
+                    clicked => { root.set-downloading(region.id, !region.active); }
+                }
+                IconButton {
+                    icon: @image-url("icons/trash.svg");
+                    label: region.complete ? @tr("Delete {}", region.name) : @tr("Cancel {}", region.name);
+                    clicked => { root.delete-region(region.id); }
+                }
+            }
+            if !region.complete: ProgressBar {
+                progress: region.progress;
+                label: region.name;
+            }
+        }
+    }
+
+    Sheet {
+        width: 100%;
+        height: 100%;
+        open: root.naming;
+        bottom-inset: root.bottom-inset + Theme.margin;
+        dismissed => { root.naming = false; }
+
+        Title { text: @tr("Save this place"); }
+        Rectangle {
+            height: Theme.touch;
+            border-radius: 14px;
+            border-width: name.has-focus ? 2px : 1px;
+            border-color: name.has-focus ? Theme.sea : Theme.line;
+            background: Theme.paper;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                name := TextInput {
+                    font-size: 1rem;
+                    color: Theme.ink;
+                    single-line: true;
+                    vertical-alignment: center;
+                    accessible-role: text-input;
+                    accessible-label: @tr("Name of the place");
+                    accepted => { save.clicked(); }
+                    property <bool> shown: root.naming;
+                    changed shown => {
+                        if (self.shown) {
+                            self.text = "";
+                            self.focus();
+                        } else {
+                            self.clear-focus();
+                        }
+                    }
+                }
+            }
+            if name.text == "": HorizontalLayout {
+                padding-left: 14px;
+                Caption { text: @tr("Name of the place"); vertical-alignment: center; }
+            }
+        }
+        save := Button {
+            text: @tr("Save");
+            enabled: name.text != "";
+            clicked => {
+                if (name.text != "") {
+                    root.save-place(name.text);
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,16 @@
+/target
+/dist
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+.env
+local.properties
+.gradle/
+apps/mobile/platform/android/app/build/
+apps/mobile/platform/android/build/
+apps/mobile/platform/android/app/src/main/jniLibs/
+apps/mobile/platform/ios/*.xcodeproj/
+apps/mobile/platform/ios/Info.plist
+apps/mobile/platform/ios/build/
+apps/mobile/platform/ios/dist/

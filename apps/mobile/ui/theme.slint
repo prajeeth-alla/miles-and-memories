@@ -1,0 +1,23 @@
+// The design tokens. Sizes of text are in rem, so they follow the system's
+// text size.
+export global Theme {
+    out property <color> ink: #1b2a30;
+    out property <color> ink-soft: #54656c;
+    out property <color> paper: #fbf7f1;
+    out property <color> surface: #ffffff;
+    out property <color> line: #e7dfd3;
+    out property <color> sea: #0f4c5c;
+    out property <color> sea-soft: #e3eef0;
+    // Dark enough for white text on it at 4.5:1.
+    out property <color> sunset: #c2410c;
+    out property <color> sunset-soft: #fbe9e0;
+
+    out property <length> gap: 12px;
+    out property <length> margin: 20px;
+    out property <length> radius: 20px;
+    // The smallest target that both platforms' guidelines accept.
+    out property <length> touch: 48px;
+
+    out property <duration> quick: 140ms;
+    out property <duration> smooth: 280ms;
+}

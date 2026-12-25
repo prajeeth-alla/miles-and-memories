@@ -1,0 +1,21 @@
+// Every text that Rust shows. Slint translates @tr() in .slint files only, so
+// Rust asks here instead of writing words of its own.
+export global Strings {
+    public pure function region-name(number: int) -> string { @tr("Map area {}", number) }
+    public pure function region-ready(megabytes: string) -> string { @tr("Ready offline, {} MB", megabytes) }
+    public pure function region-downloading(megabytes: string) -> string { @tr("Downloading, {} MB so far", megabytes) }
+    public pure function region-paused(megabytes: string) -> string { @tr("Paused at {} MB", megabytes) }
+    public pure function estimate(tiles: int, megabytes: int) -> string {
+        @tr("The area on screen: {} map tiles, roughly {} MB.", tiles, megabytes)
+    }
+    public pure function too-large() -> string {
+        @tr("This area is too large for one download. Zoom in to a city or a district.")
+    }
+    public pure function stopped-too-large() -> string {
+        @tr("The download stopped at 50 MB, the most the map provider allows. Delete it and pick a smaller area.")
+    }
+    public pure function place-count(count: int) -> string { @tr("{n} saved place" | "{n} saved places" % count) }
+    public pure function no-measurement() -> string { @tr("Open the map to measure") }
+    public pure function no-server() -> string { @tr("This build has no server address") }
+    public pure function checking() -> string { @tr("Checking…") }
+}

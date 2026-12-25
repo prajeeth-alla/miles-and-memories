@@ -1,0 +1,16 @@
+export struct PlaceItem {
+    id: string,
+    name: string,
+    position: string,
+}
+
+export struct RegionItem {
+    id: int,
+    name: string,
+    status: string,
+    progress: float,
+    active: bool,
+    complete: bool,
+}
+
+export enum PointerPhase { down, move, up, cancel }

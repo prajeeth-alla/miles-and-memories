@@ -1,0 +1,213 @@
+import { Theme } from "theme.slint";
+import { HomePage } from "home.slint";
+import { MapPage } from "map.slint";
+import { DiagnosticsPage } from "diagnostics.slint";
+import { PlaceItem, PointerPhase, RegionItem } from "models.slint";
+
+import { Strings } from "strings.slint";
+
+export { PlaceItem, PointerPhase, RegionItem, Strings }
+
+export enum Page { home, map, diagnostics }
+
+component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> current;
+    callback clicked;
+
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.current;
+    accessible-action-default => { root.clicked(); }
+    horizontal-stretch: 1;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 60px;
+                height: 32px;
+                Rectangle {
+                    width: root.current ? 60px : 24px;
+                    height: 32px;
+                    border-radius: 16px;
+                    background: Theme.sea-soft;
+                    opacity: root.current ? 1 : 0;
+                    animate width, opacity { duration: Theme.smooth; easing: ease-out; }
+                }
+                Image {
+                    source: root.icon;
+                    width: 24px;
+                    colorize: root.current ? Theme.sea : Theme.ink-soft;
+                }
+            }
+        }
+        Text {
+            text: root.text;
+            horizontal-alignment: center;
+            font-size: 0.78rem;
+            font-weight: root.current ? 700 : 500;
+            color: root.current ? Theme.sea : Theme.ink-soft;
+        }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+export component App inherits Window {
+    title: "Miles & Memories";
+    preferred-width: 400px;
+    preferred-height: 800px;
+    background: Theme.paper;
+
+    in-out property <Page> page: Page.home;
+
+    in property <[PlaceItem]> places;
+    in property <[RegionItem]> regions;
+    in property <image> map-frame;
+    in property <string> estimate;
+    in property <bool> can-download;
+    in property <string> problem;
+    in-out property <bool> offline;
+    in-out property <bool> naming;
+    in-out property <bool> downloads-open;
+    in property <string> build;
+    in property <string> startup;
+    in property <string> frames;
+    in property <string> storage;
+    in property <string> server;
+    in property <bool> server-configured;
+
+    callback page-changed(Page);
+    callback show-place(string);
+    callback delete-place(string);
+    callback save-place(string);
+    callback map-pointer(int, PointerPhase, length, length);
+    callback map-pinch(length, length, length, length, float, angle);
+    callback map-pinch-end;
+    callback map-zoom(length, length, float);
+    callback map-resized(length, length);
+    callback offline-changed(bool);
+    callback downloads-opened;
+    callback download;
+    callback set-downloading(int, bool);
+    callback delete-region(int);
+    callback check-server;
+    callback measure;
+
+    changed page => { root.page-changed(root.page); }
+
+    // The keyboard covers the navigation, so sheets stand on whichever is higher.
+    property <length> keyboard: root.virtual-keyboard-size.height > 0 ? root.height - root.virtual-keyboard-position.y : 0px;
+    property <length> nav-height: 68px + root.safe-area-insets.bottom;
+
+    pages := Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: root.height - root.nav-height;
+        clip: true;
+
+        // All pages are in place, side by side, and the row slides.
+        Rectangle {
+            property <float> at: root.page == Page.home ? 0 : root.page == Page.map ? 1 : 2;
+            animate at { duration: Theme.smooth; easing: ease-out; }
+            x: -self.at * pages.width;
+            y: 0;
+            width: pages.width * 3;
+            height: pages.height;
+
+            HomePage {
+                x: 0;
+                width: pages.width;
+                height: 100%;
+                visible: parent.at < 1;
+                top-inset: root.safe-area-insets.top;
+                places: root.places;
+                regions: root.regions;
+                open-map => { root.page = Page.map; }
+                show-place(id) => { root.show-place(id); }
+                delete-place(id) => { root.delete-place(id); }
+            }
+            MapPage {
+                x: pages.width;
+                width: pages.width;
+                height: 100%;
+                visible: parent.at > 0 && parent.at < 2;
+                top-inset: root.safe-area-insets.top;
+                bottom-inset: max(0px, root.keyboard - root.nav-height);
+                frame: root.map-frame;
+                regions: root.regions;
+                estimate: root.estimate;
+                can-download: root.can-download;
+                problem: root.problem;
+                offline <=> root.offline;
+                naming <=> root.naming;
+                downloads-open <=> root.downloads-open;
+                pointer(id, phase, x, y) => { root.map-pointer(id, phase, x, y); }
+                pinch(x, y, dx, dy, scale, turn) => { root.map-pinch(x, y, dx, dy, scale, turn); }
+                pinch-end => { root.map-pinch-end(); }
+                zoom(x, y, levels) => { root.map-zoom(x, y, levels); }
+                resized(width, height) => { root.map-resized(width, height); }
+                offline-changed(offline) => { root.offline-changed(offline); }
+                downloads-opened => { root.downloads-opened(); }
+                download => { root.download(); }
+                set-downloading(id, active) => { root.set-downloading(id, active); }
+                delete-region(id) => { root.delete-region(id); }
+                save-place(name) => { root.save-place(name); }
+            }
+            DiagnosticsPage {
+                x: pages.width * 2;
+                width: pages.width;
+                height: 100%;
+                visible: parent.at > 1;
+                top-inset: root.safe-area-insets.top;
+                build: root.build;
+                startup: root.startup;
+                frames: root.frames;
+                storage: root.storage;
+                server: root.server;
+                server-configured: root.server-configured;
+                check-server => { root.check-server(); }
+                measure => { root.measure(); }
+            }
+        }
+    }
+
+    Rectangle {
+        x: 0;
+        y: root.height - root.nav-height;
+        width: 100%;
+        height: root.nav-height;
+        background: Theme.surface;
+        Rectangle {
+            y: 0;
+            height: 1px;
+            background: Theme.line;
+        }
+        HorizontalLayout {
+            y: 0;
+            height: 68px;
+            NavItem {
+                text: @tr("Home");
+                icon: @image-url("icons/home.svg");
+                current: root.page == Page.home;
+                clicked => { root.page = Page.home; }
+            }
+            NavItem {
+                text: @tr("Map");
+                icon: @image-url("icons/map.svg");
+                current: root.page == Page.map;
+                clicked => { root.page = Page.map; }
+            }
+            NavItem {
+                text: @tr("Diagnostics");
+                icon: @image-url("icons/gauge.svg");
+                current: root.page == Page.diagnostics;
+                clicked => { root.page = Page.diagnostics; }
+            }
+        }
+    }
+}

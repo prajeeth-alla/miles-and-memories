@@ -1,0 +1,34 @@
+# Miles & Memories
+
+*Every journey has a story.* A free, offline-first travel companion for Android and iOS, written in Rust.
+
+**Status: Phase 0, a proof of concept.** It shows a map, downloads areas for offline use, saves places on the device and talks to a small server. Trips, expenses, journals and accounts don't exist yet. What works, what was measured and what is still open: [docs/phase-0/results.md](docs/phase-0/results.md).
+
+## Try it
+
+```sh
+cargo run -p mm-api                                                  # the server, on port 8080
+MM_API_URL=http://127.0.0.1:8080 cargo run -p miles-and-memories     # the app, on a Linux desktop
+scripts/build-android.sh debug                                       # dist/miles-and-memories-debug.apk
+```
+
+What you need first is in [docs/setup.md](docs/setup.md).
+
+## Where things are
+
+| Path | What it is |
+|---|---|
+| `apps/mobile` | The app: Slint pages in `ui`, their controller in `src`, the Android and iOS projects in `platform` |
+| `backend/api` | The server |
+| `crates/domain` | Places, coordinates and the server's messages. No I/O |
+| `crates/map-core` | The map: rendering, gestures, offline areas |
+| `crates/offline-storage` | The device's SQLite database and its migrations |
+| `crates/api-client` | The app's side of the server's API |
+
+## Documents
+
+- Phase 0: [framework](docs/phase-0/framework.md) · [maps](docs/phase-0/maps.md) · [architecture](docs/phase-0/architecture.md) · [dependencies and binary size](docs/phase-0/binary-size.md) · [plan and acceptance](docs/phase-0/plan.md) · [costs](docs/phase-0/costs.md) · [results](docs/phase-0/results.md)
+- Decisions: [UI framework](docs/adr/0001-ui-framework.md) · [map engine](docs/adr/0002-map-engine.md) · [SQLite](docs/adr/0003-sqlite.md) · [map embedding](docs/adr/0004-map-embedding.md)
+- Work: [setup, build and test](docs/setup.md) · [release and signing](docs/release.md) · [server API](docs/api.md)
+
+Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, tiles by [OpenFreeMap](https://openfreemap.org) in the [OpenMapTiles](https://openmaptiles.org) schema.

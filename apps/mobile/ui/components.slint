@@ -1,0 +1,170 @@
+import { Theme } from "theme.slint";
+
+export component Label inherits Text {
+    color: Theme.ink;
+    font-size: 1rem;
+    wrap: word-wrap;
+}
+
+export component Caption inherits Label {
+    color: Theme.ink-soft;
+    font-size: 0.86rem;
+}
+
+export component Title inherits Label {
+    font-size: 1.3rem;
+    font-weight: 700;
+    accessible-role: text;
+}
+
+export component Card inherits Rectangle {
+    background: Theme.surface;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.line;
+}
+
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> quiet;
+    in property <bool> enabled: true;
+    callback clicked;
+
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { touch.clicked(); }
+
+    min-height: Theme.touch;
+    border-radius: self.height / 2;
+    background: root.quiet ? Theme.sea-soft : Theme.sunset;
+    opacity: !root.enabled ? 0.45 : touch.pressed ? 0.8 : 1;
+    animate opacity { duration: Theme.quick; }
+
+    HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 8px;
+        alignment: center;
+        if root.icon.width > 0: Image {
+            source: root.icon;
+            width: 22px;
+            colorize: label.color;
+        }
+        label := Text {
+            text: root.text;
+            color: root.quiet ? Theme.sea : white;
+            font-size: 1rem;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> floating;
+    in property <bool> highlighted;
+    callback clicked;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { touch.clicked(); }
+
+    width: Theme.touch;
+    height: Theme.touch;
+    border-radius: self.width / 2;
+    background: root.highlighted ? Theme.sunset : root.floating ? Theme.surface : touch.pressed ? Theme.sea-soft : transparent;
+    drop-shadow-blur: root.floating ? 10px : 0px;
+    drop-shadow-offset-y: root.floating ? 2px : 0px;
+    drop-shadow-color: root.floating ? #00000030 : transparent;
+    animate background { duration: Theme.quick; }
+
+    Image {
+        source: root.icon;
+        width: 24px;
+        height: 24px;
+        colorize: root.highlighted ? white : Theme.sea;
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ProgressBar inherits Rectangle {
+    in property <float> progress;
+    in property <string> label;
+
+    accessible-role: progress-indicator;
+    accessible-label: root.label;
+    accessible-value: round(root.progress * 100);
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+
+    height: 8px;
+    border-radius: 4px;
+    background: Theme.sea-soft;
+    clip: true;
+    Rectangle {
+        x: 0;
+        width: parent.width * clamp(root.progress, 0, 1);
+        border-radius: 4px;
+        background: Theme.sunset;
+        animate width { duration: Theme.smooth; easing: ease-out; }
+    }
+}
+
+// Slides up from the bottom of its parent, over a scrim that closes it.
+export component Sheet inherits Rectangle {
+    in-out property <bool> open;
+    in property <length> bottom-inset;
+    callback dismissed;
+
+    visible: self.shade > 0;
+    private property <float> shade: root.open ? 1 : 0;
+    animate shade { duration: Theme.smooth; easing: ease-out; }
+
+    Rectangle {
+        background: #0b1c2266;
+        opacity: root.shade;
+        TouchArea {
+            enabled: root.open;
+            clicked => { root.dismissed(); }
+        }
+    }
+
+    panel := Rectangle {
+        y: root.height - self.height * root.shade;
+        height: content.preferred-height + 24px;
+        background: Theme.surface;
+        border-top-left-radius: 28px;
+        border-top-right-radius: 28px;
+        // Taps on the sheet are not taps on the scrim.
+        TouchArea { }
+        content := VerticalLayout {
+            y: 0;
+            padding: Theme.margin;
+            padding-bottom: root.bottom-inset;
+            spacing: Theme.gap;
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 40px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.line;
+                }
+            }
+            @children
+        }
+    }
+}

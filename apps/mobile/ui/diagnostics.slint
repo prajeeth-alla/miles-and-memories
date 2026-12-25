@@ -1,0 +1,67 @@
+import { AboutSlint } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Caption, Card, Label, Title } from "components.slint";
+
+component Reading inherits VerticalLayout {
+    in property <string> name;
+    in property <string> value;
+    Caption { text: root.name; }
+    Label { text: root.value; font-weight: 600; }
+}
+
+// Phase 0's measurements. This page leaves the app with Phase 1.
+export component DiagnosticsPage inherits Rectangle {
+    in property <length> top-inset;
+    in property <string> build;
+    in property <string> startup;
+    in property <string> frames;
+    in property <string> storage;
+    in property <string> server;
+    in property <bool> server-configured;
+    callback check-server;
+    callback measure;
+
+    background: Theme.paper;
+    Flickable {
+        content-width: self.width;
+        content-height: page.preferred-height;
+        page := VerticalLayout {
+            width: parent.width;
+            alignment: start;
+            padding: Theme.margin;
+            padding-top: root.top-inset + Theme.margin;
+            spacing: 16px;
+            Title { text: @tr("Diagnostics"); font-size: 1.6rem; }
+            Card {
+                VerticalLayout {
+                    padding: Theme.margin;
+                    spacing: 14px;
+                    Reading { name: @tr("Build"); value: root.build; }
+                    Reading { name: @tr("Start to first map frame"); value: root.startup; }
+                    Reading { name: @tr("Map frames"); value: root.frames; }
+                    Reading { name: @tr("Local database"); value: root.storage; }
+                }
+            }
+            Button {
+                text: @tr("Measure a map flight");
+                icon: @image-url("icons/gauge.svg");
+                clicked => { root.measure(); }
+            }
+            Card {
+                VerticalLayout {
+                    padding: Theme.margin;
+                    spacing: 14px;
+                    Reading { name: @tr("Server"); value: root.server; }
+                    Button {
+                        quiet: true;
+                        text: @tr("Check the server");
+                        enabled: root.server-configured;
+                        clicked => { root.check-server(); }
+                    }
+                }
+            }
+            // Slint's royalty-free licence asks for this.
+            AboutSlint { }
+        }
+    }
+}
