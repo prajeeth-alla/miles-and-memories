@@ -3,13 +3,18 @@
 
 use std::time::Duration;
 
-use mm_domain::ServiceStatus;
+use mm_domain::{Account, CodeRequest, CodeSent, Email, Refusal, Refused, ServiceStatus, SignIn, SignedIn};
+use ureq::Body;
+use ureq::http::Response;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
     /// Nothing answered: the app stays on local data and tries again later.
     #[error("the server can't be reached: {0}")]
     Unreachable(String),
+    /// The server said no, and why.
+    #[error("the server refused: {0:?}")]
+    Refused(Refusal),
     #[error("the server answered with status {0}")]
     Status(u16),
     #[error("the server's answer can't be read: {0}")]
@@ -36,6 +41,8 @@ impl ApiClient {
     #[must_use]
     pub fn new(base_url: &str) -> Self {
         let agent = ureq::Agent::config_builder()
+            // An error has a body that says why.
+            .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(10)))
             .user_agent(concat!("MilesAndMemories/", env!("CARGO_PKG_VERSION")))
             .build()
@@ -44,8 +51,53 @@ impl ApiClient {
     }
 
     pub fn status(&self) -> Result<ServiceStatus, ApiError> {
-        Ok(self.agent.get(format!("{}/v1/status", self.base_url)).call()?.body_mut().read_json()?)
+        Ok(accepted(self.agent.get(self.url("/v1/status")).call()?)?.body_mut().read_json()?)
     }
+
+    /// Has a code sent to an address, whether it has an account or not.
+    pub fn send_code(&self, email: Email) -> Result<CodeSent, ApiError> {
+        let request = self.agent.post(self.url("/v1/auth/codes")).send_json(CodeRequest { email })?;
+        Ok(accepted(request)?.body_mut().read_json()?)
+    }
+
+    pub fn sign_in(&self, sign_in: &SignIn) -> Result<SignedIn, ApiError> {
+        Ok(accepted(self.agent.post(self.url("/v1/auth/sessions")).send_json(sign_in)?)?.body_mut().read_json()?)
+    }
+
+    pub fn account(&self, token: &str) -> Result<Account, ApiError> {
+        let request = self.agent.get(self.url("/v1/account")).header("Authorization", bearer(token));
+        Ok(accepted(request.call()?)?.body_mut().read_json()?)
+    }
+
+    pub fn sign_out(&self, token: &str) -> Result<(), ApiError> {
+        let request = self.agent.delete(self.url("/v1/auth/session")).header("Authorization", bearer(token));
+        accepted(request.call()?).map(drop)
+    }
+
+    /// Deletes the account, on the server and for all devices.
+    pub fn delete_account(&self, token: &str) -> Result<(), ApiError> {
+        let request = self.agent.delete(self.url("/v1/account")).header("Authorization", bearer(token));
+        accepted(request.call()?).map(drop)
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.base_url)
+    }
+}
+
+fn bearer(token: &str) -> String {
+    format!("Bearer {token}")
+}
+
+fn accepted(mut response: Response<Body>) -> Result<Response<Body>, ApiError> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    Err(match response.body_mut().read_json::<Refused>() {
+        Ok(refused) => ApiError::Refused(refused.refusal),
+        Err(_) => ApiError::Status(status.as_u16()),
+    })
 }
 
 #[cfg(test)]

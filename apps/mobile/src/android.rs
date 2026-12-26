@@ -5,7 +5,7 @@ use std::os::fd::{FromRawFd, OwnedFd};
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
-use jni::objects::{JObject, JValue};
+use jni::objects::{JByteArray, JObject, JValue};
 use jni::sys::{jclass, jint};
 use jni::{jni_sig, jni_str};
 use slint::android::AndroidApp;
@@ -13,6 +13,7 @@ use slint::android::android_activity::{MainEvent, PollEvent};
 
 use crate::app::Failure;
 use crate::backup::Purpose;
+use crate::location::LocationNews;
 
 /// The running activity, to open the file picker from.
 static ANDROID: Mutex<Option<AndroidApp>> = Mutex::new(None);
@@ -56,23 +57,101 @@ fn run(android: AndroidApp, started: Instant) -> Result<(), Box<dyn std::error::
 /// Opens the system's file picker. `backup::picked` gets the answer, if there
 /// is one.
 pub(crate) fn choose_file(purpose: Purpose, name: &str) -> Result<(), Failure> {
-    let android = ANDROID.lock().unwrap_or_else(PoisonError::into_inner).clone().ok_or("there is no activity")?;
     let request = match purpose {
         Purpose::Save => SAVE,
         Purpose::Restore => OPEN,
     };
-    // SAFETY: Android gives the process one VM, which lives as long as it does.
-    let vm = unsafe { jni::JavaVM::from_raw(android.vm_as_ptr().cast()) };
-    vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
-        // SAFETY: a reference to the activity that lives until android_main ends,
-        // and this runs within it.
-        let activity = unsafe { JObject::from_raw(env, android.activity_as_ptr().cast()) };
+    with_activity(|env, activity| {
         let name = env.new_string(name)?;
         let arguments = [JValue::Int(request), JValue::Object(&name)];
-        env.call_method(&activity, jni_str!("chooseFile"), jni_sig!("(ILjava/lang/String;)V"), &arguments)?;
+        env.call_method(activity, jni_str!("chooseFile"), jni_sig!("(ILjava/lang/String;)V"), &arguments)?;
         Ok(())
+    })
+}
+
+/// Follows the phone's position, which `location::arrived` gets.
+pub(crate) fn follow_location(ask: bool) {
+    report(with_activity(|env, activity| {
+        env.call_method(activity, jni_str!("followLocation"), jni_sig!("(Z)V"), &[JValue::Bool(ask)])?;
+        Ok(())
+    }));
+}
+
+pub(crate) fn stop_location() {
+    report(with_activity(|env, activity| {
+        env.call_method(activity, jni_str!("stopLocation"), jni_sig!("()V"), &[])?;
+        Ok(())
+    }));
+}
+
+/// Opens the app's page in the settings, for its permission, or the switch for
+/// the whole phone.
+pub(crate) fn open_location_settings(permission: bool) {
+    report(with_activity(|env, activity| {
+        env.call_method(activity, jni_str!("openLocationSettings"), jni_sig!("(Z)V"), &[JValue::Bool(permission)])?;
+        Ok(())
+    }));
+}
+
+pub(crate) fn open_link(url: &str) {
+    report(with_activity(|env, activity| {
+        let url = env.new_string(url)?;
+        env.call_method(activity, jni_str!("openLink"), jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&url)])?;
+        Ok(())
+    }));
+}
+
+/// Whether the person turned the system's animations off.
+pub(crate) fn wants_stillness() -> bool {
+    let still = with_activity(|env, activity| {
+        Ok(env.call_method(activity, jni_str!("wantsStillness"), jni_sig!("()Z"), &[])?.z()?)
+    });
+    still.unwrap_or(false)
+}
+
+/// Encrypts with a key that stays in the phone's keystore.
+pub(crate) fn seal(secret: &[u8]) -> Result<Vec<u8>, Failure> {
+    convert(jni_str!("seal"), secret)
+}
+
+pub(crate) fn unseal(sealed: &[u8]) -> Result<Vec<u8>, Failure> {
+    convert(jni_str!("unseal"), sealed)
+}
+
+fn convert(method: &'static jni::strings::JNIStr, bytes: &[u8]) -> Result<Vec<u8>, Failure> {
+    with_activity(|env, activity| {
+        let bytes = env.byte_array_from_slice(bytes)?;
+        let result = env.call_method(activity, method, jni_sig!("([B)[B"), &[JValue::Object(&bytes)])?.l()?;
+        let result = env.cast_local::<JByteArray>(result)?;
+        env.convert_byte_array(&result)
+    })
+}
+
+fn report(result: Result<(), Failure>) {
+    if let Err(error) = result {
+        tracing::warn!(%error, "android");
+    }
+}
+
+fn with_activity<T>(
+    action: impl FnOnce(&mut jni::Env<'_>, &JObject<'_>) -> Result<T, jni::errors::Error>,
+) -> Result<T, Failure> {
+    // Held throughout, so that android_main can't end, and the activity with it.
+    let android = ANDROID.lock().unwrap_or_else(PoisonError::into_inner);
+    let android = android.as_ref().ok_or("there is no activity")?;
+    // SAFETY: Android gives the process one VM, which lives as long as it does.
+    let vm = unsafe { jni::JavaVM::from_raw(android.vm_as_ptr().cast()) };
+    let result = vm.attach_current_thread(|env| -> Result<T, jni::errors::Error> {
+        // SAFETY: a reference to the activity that lives until android_main
+        // ends, and ANDROID's lock keeps it from that.
+        let activity = unsafe { JObject::from_raw(env, android.activity_as_ptr().cast()) };
+        let result = action(env, &activity);
+        if env.exception_check() {
+            env.exception_clear();
+        }
+        result
     })?;
-    Ok(())
+    Ok(result)
 }
 
 /// `MainActivity.fileChosen`.
@@ -86,4 +165,33 @@ extern "system" fn Java_app_milesandmemories_MainActivity_fileChosen(
     // SAFETY: Java detached it, so nothing else closes it.
     let file = (descriptor >= 0).then(|| File::from(unsafe { OwnedFd::from_raw_fd(descriptor) }));
     crate::backup::picked(if request == SAVE { Purpose::Save } else { Purpose::Restore }, file);
+}
+
+/// `Locator.located`.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_milesandmemories_Locator_located(
+    _env: *mut jni::sys::JNIEnv,
+    _class: jclass,
+    latitude: f64,
+    longitude: f64,
+    accuracy: f32,
+) {
+    if let Some(location) = crate::location::location(latitude, longitude, accuracy) {
+        crate::location::arrived(LocationNews::At(location));
+    }
+}
+
+/// `Locator.stateChanged`. The same numbers are in Locator.java.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_milesandmemories_Locator_stateChanged(
+    _env: *mut jni::sys::JNIEnv,
+    _class: jclass,
+    state: jint,
+) {
+    crate::location::arrived(match state {
+        0 => LocationNews::Searching,
+        1 => LocationNews::NotAllowed,
+        2 => LocationNews::Denied,
+        _ => LocationNews::Off,
+    });
 }

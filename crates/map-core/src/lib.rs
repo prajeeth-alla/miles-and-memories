@@ -7,7 +7,10 @@
 mod engine;
 mod region;
 
-pub use engine::{Frame, FrameTimings, MapConfig, MapEngine, MapNotice, Pinch, Pointer, PointerAction};
+pub use engine::{
+    DrawnRoute, Frame, FrameTimings, Location, MapConfig, MapEngine, MapNotice, Margins, Pinch, Pointer, PointerAction,
+    Tap,
+};
 pub use region::{DownloadLimits, RegionError, RegionEstimate, RegionPlan, RegionProgress, SavedRegion};
 
 /// Gives the engine the app's Java VM and context, which its HTTP requests go

@@ -3,6 +3,7 @@
 //! Nothing here knows about a UI framework, a database or a network, so the
 //! rest of the product can be replaced around it.
 
+mod account;
 mod geo;
 mod id;
 mod money;
@@ -11,8 +12,9 @@ mod service;
 mod spending;
 mod trip;
 
+pub use account::{Account, CodeRequest, CodeSent, Email, EmailError, Refusal, Refused, SignIn, SignedIn};
 pub use geo::{BoundingBox, Coordinate, GeoError};
-pub use id::{ActivityId, ExpenseId, MemberId, PaymentId, PlaceId, TripId};
+pub use id::{AccountId, ActivityId, ExpenseId, MemberId, PaymentId, PlaceId, TripId};
 pub use money::{Currency, MoneyError};
 pub use place::{PlaceError, SavedPlace};
 pub use service::ServiceStatus;

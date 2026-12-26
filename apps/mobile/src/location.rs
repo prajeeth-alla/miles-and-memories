@@ -1,0 +1,193 @@
+//! Where the phone is, on the map. It is asked for on the map, followed only
+//! while the map is on screen, and goes nowhere else: not to the server, not
+//! to the database.
+
+use std::cell::Cell;
+use std::time::{Duration, Instant};
+
+use mm_domain::Coordinate;
+use mm_map_core::{Location, MapEngine};
+
+use crate::LocationTrouble;
+use crate::app::{Controller, with_controller};
+
+/// Close enough to see the streets around.
+const STREETS: f64 = 15.0;
+/// Older than this, a position says little about now.
+const STALE: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+pub(crate) struct LocationState {
+    /// The map stays on the phone's position until someone moves it.
+    following: Cell<bool>,
+    /// It has gone there since following began.
+    arrived: Cell<bool>,
+    /// Someone pressed the button, and wants to know why nothing happens.
+    pressed: Cell<bool>,
+    last: Cell<Option<(Location, Instant)>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(target_os = "android"), allow(dead_code, reason = "only Android tells the location so far"))]
+pub(crate) enum LocationNews {
+    At(Location),
+    Searching,
+    /// Nobody was asked.
+    NotAllowed,
+    Denied,
+    /// Turned off for the whole phone.
+    Off,
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code, reason = "only Android tells the location so far"))]
+pub(crate) fn arrived(news: LocationNews) {
+    let _ = slint::invoke_from_event_loop(move || with_controller(|controller| controller.location_news(news)));
+}
+
+impl Controller {
+    /// The button: ask if need be, and take the map there.
+    pub(crate) fn locate(&self) {
+        self.location.pressed.set(true);
+        self.follow_location();
+        self.ask_for_location(true);
+        if let Some((location, _)) = self.location.last.get() {
+            self.move_map_to(location);
+        }
+    }
+
+    pub(crate) fn follow_location(&self) {
+        self.location.following.set(true);
+        self.location.arrived.set(false);
+        self.with_ui(|ui| ui.set_following(true));
+    }
+
+    pub(crate) fn stop_following(&self) {
+        if self.location.following.replace(false) {
+            self.with_ui(|ui| ui.set_following(false));
+        }
+    }
+
+    /// Whether the map's first opening asks. After that only the button does.
+    /// The mark is a file, because a backup must not take it to a new phone.
+    pub(crate) fn first_question(&self) -> bool {
+        let mark = self.data_directory.join("location-asked");
+        cfg!(target_os = "android") && !mark.exists() && std::fs::write(mark, []).is_ok()
+    }
+
+    pub(crate) fn ask_for_location(&self, ask: bool) {
+        #[cfg(target_os = "android")]
+        crate::android::follow_location(ask);
+        #[cfg(not(target_os = "android"))]
+        let _ = ask;
+    }
+
+    pub(crate) fn rest_location(&self) {
+        #[cfg(target_os = "android")]
+        crate::android::stop_location();
+        self.with_ui(|ui| ui.set_locating(false));
+    }
+
+    pub(crate) fn open_location_settings(&self) {
+        self.with_ui(|ui| {
+            #[cfg(target_os = "android")]
+            crate::android::open_location_settings(ui.get_location_trouble() == LocationTrouble::Denied);
+            ui.set_location_trouble(LocationTrouble::None);
+        });
+    }
+
+    fn location_news(&self, news: LocationNews) {
+        match news {
+            LocationNews::At(new) => {
+                let now = Instant::now();
+                let last = self.location.last.get().map(|(last, at)| (last, now.saturating_duration_since(at)));
+                if !is_better(new, last) {
+                    return;
+                }
+                self.location.last.set(Some((new, now)));
+                self.location.pressed.set(false);
+                self.with_ui(|ui| ui.set_locating(false));
+                self.with_map(|map| map.show_location(Some(new)));
+                if self.location.following.get() {
+                    self.move_map_to(new);
+                }
+            }
+            LocationNews::Searching => {
+                if self.location.last.get().is_some_and(|(_, at)| at.elapsed() > STALE) {
+                    self.lose_location();
+                }
+                let known = self.location.last.get().is_some();
+                self.with_ui(|ui| ui.set_locating(!known));
+            }
+            LocationNews::NotAllowed | LocationNews::Denied | LocationNews::Off => {
+                self.lose_location();
+                self.stop_following();
+                let trouble = match news {
+                    LocationNews::Denied => LocationTrouble::Denied,
+                    LocationNews::Off => LocationTrouble::Off,
+                    _ => return,
+                };
+                if self.location.pressed.replace(false) {
+                    self.with_ui(|ui| ui.set_location_trouble(trouble));
+                }
+            }
+        }
+    }
+
+    pub(crate) fn last_location(&self) -> Option<Coordinate> {
+        self.location.last.get().map(|(location, _)| location.at)
+    }
+
+    fn lose_location(&self) {
+        self.location.last.set(None);
+        self.with_ui(|ui| ui.set_locating(false));
+        self.with_map(|map| map.show_location(None));
+    }
+
+    fn move_map_to(&self, location: Location) {
+        let near = self.view().is_some_and(|(_, zoom)| zoom >= STREETS - 1.0);
+        let first = !self.location.arrived.replace(true);
+        self.with_map(
+            |map: &MapEngine| {
+                if first && !near { map.fly_to(location.at, STREETS) } else { map.center_on(location.at) }
+            },
+        );
+    }
+}
+
+/// GPS and the network both report. A rough position doesn't replace a good
+/// one, unless the good one is old.
+fn is_better(new: Location, last: Option<(Location, Duration)>) -> bool {
+    let reach = |location: Location| if location.accuracy > 0.0 { location.accuracy } else { f64::MAX };
+    last.is_none_or(|(last, age)| age > Duration::from_secs(10) || reach(new) <= reach(last) * 1.5)
+}
+
+/// What the system reports, if it is a position on Earth.
+#[cfg_attr(not(target_os = "android"), allow(dead_code, reason = "only Android tells the location so far"))]
+pub(crate) fn location(latitude: f64, longitude: f64, accuracy: f32) -> Option<Location> {
+    let at = Coordinate::new(latitude, longitude).ok()?;
+    Some(Location { at, accuracy: if accuracy.is_finite() { accuracy.max(0.0).into() } else { 0.0 } })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rough_position_waits_until_the_good_one_is_old() {
+        let (gps, network) = (location(15.5, 73.8, 5.0).unwrap(), location(15.51, 73.81, 900.0).unwrap());
+        let unknown = location(15.5, 73.8, 0.0).unwrap();
+        assert!(is_better(network, None));
+        assert!(is_better(gps, Some((network, Duration::ZERO))));
+        assert!(!is_better(network, Some((gps, Duration::from_secs(2)))));
+        assert!(!is_better(unknown, Some((gps, Duration::from_secs(2)))));
+        assert!(is_better(network, Some((gps, Duration::from_secs(11)))));
+        assert!(is_better(location(15.5, 73.8, 7.0).unwrap(), Some((gps, Duration::from_secs(2)))));
+    }
+
+    #[test]
+    fn nonsense_is_no_position() {
+        assert_eq!(location(f64::NAN, 0.0, 5.0), None);
+        assert_eq!(location(91.0, 0.0, 5.0), None);
+        assert_eq!(location(1.0, 1.0, f32::NAN).unwrap().accuracy, 0.0);
+    }
+}

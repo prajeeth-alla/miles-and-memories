@@ -16,14 +16,17 @@ use mm_map_core::{
 use mm_offline_storage::Storage;
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
+use crate::account::AccountState;
 use crate::backup::Purpose;
+use crate::explore::ExploreState;
+use crate::location::LocationState;
 use crate::stats::FrameStats;
 use crate::{App, Page, PlaceItem, PointerPhase, RegionItem, Strings};
 
 const STYLE_URL: &str = "https://tiles.openfreemap.org/styles/liberty";
 /// Names the app to OpenFreeMap, as its terms ask of offline downloads.
-const USER_AGENT: &str = concat!("MilesAndMemories/", env!("CARGO_PKG_VERSION"));
-const API_URL: &str = env!("MM_API_URL");
+pub(crate) const USER_AGENT: &str = concat!("MilesAndMemories/", env!("CARGO_PKG_VERSION"));
+pub(crate) const API_URL: &str = env!("MM_API_URL");
 /// The deepest level with tiles of its own. The map draws them larger past it.
 const DOWNLOAD_ZOOMS: std::ops::RangeInclusive<u8> = 0..=14;
 
@@ -40,7 +43,10 @@ pub(crate) struct Controller {
     pub(crate) storage: Storage,
     /// The trip on screen.
     pub(crate) trip: Cell<Option<TripId>>,
-    data_directory: std::path::PathBuf,
+    pub(crate) data_directory: std::path::PathBuf,
+    pub(crate) account: AccountState,
+    pub(crate) location: LocationState,
+    pub(crate) explore: ExploreState,
     started: Instant,
     map: RefCell<Option<MapEngine>>,
     map_size: Cell<(u32, u32)>,
@@ -59,6 +65,9 @@ pub fn run(data_directory: &Path, started: Instant) -> Result<(), Failure> {
     std::fs::create_dir_all(data_directory)?;
     let storage = Storage::open(&data_directory.join("miles-and-memories.db"))?;
     let ui = App::new()?;
+    ui.set_has_location(cfg!(target_os = "android"));
+    #[cfg(target_os = "android")]
+    ui.global::<crate::Motion>().set_still(crate::android::wants_stillness());
     ui.set_has_backup_files(cfg!(target_os = "android"));
     ui.set_build(build_description().into());
     let strings = ui.global::<Strings>();
@@ -72,6 +81,9 @@ pub fn run(data_directory: &Path, started: Instant) -> Result<(), Failure> {
         storage,
         trip: Cell::default(),
         data_directory: data_directory.to_owned(),
+        account: AccountState::default(),
+        location: LocationState::default(),
+        explore: ExploreState::default(),
         started,
         map: RefCell::default(),
         map_size: Cell::default(),
@@ -89,8 +101,10 @@ pub fn run(data_directory: &Path, started: Instant) -> Result<(), Failure> {
     controller.refresh_trips()?;
     connect(&ui, &controller);
     crate::trips::connect(&ui, &controller);
+    crate::explore::connect(&ui, &controller);
     CONTROLLER.set(Some(Rc::clone(&controller)));
     controller.use_picked_file();
+    crate::account::connect(&ui, &controller);
     tracing::info!(elapsed_ms = started.elapsed().as_millis() as u64, "ui ready");
 
     let result = ui.run();
@@ -106,6 +120,7 @@ pub fn set_foreground(foreground: bool) {
     with_controller(|controller| {
         controller.foreground.set(foreground);
         controller.update_visibility();
+        controller.update_location(false);
     });
 }
 
@@ -149,13 +164,19 @@ fn connect(ui: &App, controller: &Rc<Controller>) {
     ui.on_map_pointer(on!(controller, c, |id, phase, x, y| c.with_map(|map| {
         let action = match phase {
             PointerPhase::Down => PointerAction::Down,
-            PointerPhase::Move => PointerAction::Move,
+            PointerPhase::Move => {
+                c.stop_following();
+                PointerAction::Move
+            }
             PointerPhase::Up => PointerAction::Up,
             PointerPhase::Cancel => PointerAction::Cancel,
         };
         map.pointer(Pointer { id: id.unsigned_abs(), action, x: x.into(), y: y.into() });
     })));
+    ui.on_locate(on!(controller, c, || c.locate()));
+    ui.on_open_location_settings(on!(controller, c, || c.open_location_settings()));
     ui.on_map_pinch(on!(controller, c, |x, y, dx, dy, scale, degrees| c.with_map(|map| {
+        c.stop_following();
         map.pinch(Pinch {
             x: x.into(),
             y: y.into(),
@@ -188,7 +209,7 @@ impl Controller {
         }
     }
 
-    fn with_map(&self, action: impl FnOnce(&MapEngine)) {
+    pub(crate) fn with_map(&self, action: impl FnOnce(&MapEngine)) {
         if let Some(map) = self.map.borrow().as_ref() {
             action(map);
         }
@@ -214,15 +235,38 @@ impl Controller {
     // MARK: Map
 
     fn page_changed(&self, page: Page) {
+        let mut ask = false;
         if page == Page::Map {
+            let first = self.map.borrow().is_none();
             self.report(self.start_map());
+            if first {
+                ask = self.first_question();
+                self.follow_location();
+            }
         }
         self.update_visibility();
+        self.update_location(ask);
+    }
+
+    /// Follows the phone's position while the map is on screen, if allowed.
+    fn update_location(&self, ask: bool) {
+        if self.on_map() && self.foreground.get() {
+            self.ask_for_location(ask);
+        } else {
+            self.rest_location();
+        }
+    }
+
+    fn on_map(&self) -> bool {
+        self.ui.upgrade().is_some_and(|ui| ui.get_page() == Page::Map)
+    }
+
+    pub(crate) fn view(&self) -> Option<(BoundingBox, f64)> {
+        self.view.get()
     }
 
     fn update_visibility(&self) {
-        let on_map = self.ui.upgrade().is_some_and(|ui| ui.get_page() == Page::Map);
-        self.with_map(|map| map.set_visible(on_map && self.foreground.get()));
+        self.with_map(|map| map.set_visible(self.on_map() && self.foreground.get()));
     }
 
     fn map_resized(&self, width: f32, height: f32) {
@@ -230,6 +274,10 @@ impl Controller {
         if self.map_size.replace(size) != size {
             let scale = self.scale();
             self.with_map(|map| map.resize(size, scale));
+            // The app opens on the map, which can start once it has a size.
+            if self.map.borrow().is_none() && self.on_map() {
+                self.page_changed(Page::Map);
+            }
         }
     }
 
@@ -239,7 +287,7 @@ impl Controller {
 
     /// The map starts when it is first looked at, so that it costs the app's
     /// start nothing.
-    fn start_map(&self) -> Result<(), Failure> {
+    pub(crate) fn start_map(&self) -> Result<(), Failure> {
         if self.map.borrow().is_some() {
             return Ok(());
         }
@@ -281,9 +329,9 @@ impl Controller {
             }
             News::Notice(MapNotice::Frame(_)) => {}
             News::Notice(MapNotice::LongPress(at)) => {
-                self.pressed_at.set(Some(at));
-                self.with_ui(|ui| ui.set_naming(true));
+                self.map_pressed(at);
             }
+            News::Notice(MapNotice::Tap(tap)) => self.report(self.map_tapped(tap)),
             News::Notice(MapNotice::Viewport { bounds, zoom }) => {
                 self.view.set(Some((bounds, zoom)));
                 if self.ui.upgrade().is_some_and(|ui| ui.get_downloads_open()) {
@@ -360,31 +408,43 @@ impl Controller {
 
     // MARK: Places
 
+    pub(crate) fn name_place(&self, at: Coordinate) {
+        self.pressed_at.set(Some(at));
+        self.with_ui(|ui| ui.set_naming(true));
+    }
+
     fn save_place(&self, name: &str) -> Result<(), Failure> {
         let Some(at) = self.pressed_at.get() else {
             return Ok(());
         };
-        self.storage.save_place(&SavedPlace::new(name, at, now_ms())?)?;
+        let place = SavedPlace::new(name, at, now_ms())?;
+        self.storage.save_place(&place)?;
         self.with_ui(|ui| ui.set_naming(false));
-        self.refresh_places()
+        self.refresh_places()?;
+        self.place_changed(place.id, Some(&place));
+        Ok(())
     }
 
     fn delete_place(&self, id: &str) -> Result<(), Failure> {
-        self.storage.delete_place(id.parse()?)?;
-        self.refresh_places()
+        let id: PlaceId = id.parse()?;
+        self.storage.delete_place(id)?;
+        self.refresh_places()?;
+        self.place_changed(id, None);
+        Ok(())
     }
 
     fn show_place(&self, id: &str) -> Result<(), Failure> {
         let id: PlaceId = id.parse()?;
         if let Some(place) = self.storage.places()?.into_iter().find(|place| place.id == id) {
-            self.show_on_map(place.position)?;
+            self.go_to_map()?;
+            self.open_saved(place);
         }
         Ok(())
     }
 
     pub(crate) fn show_on_map(&self, at: Coordinate) -> Result<(), Failure> {
-        self.with_ui(|ui| ui.set_page(Page::Map));
-        self.start_map()?;
+        self.go_to_map()?;
+        self.stop_following();
         self.with_map(|map| map.fly_to(at, 13.0));
         Ok(())
     }
@@ -433,6 +493,7 @@ impl Controller {
         self.with_ui(|ui| ui.set_page(Page::Map));
         self.stats.replace(FrameStats::default());
         self.report(self.start_map());
+        self.stop_following();
         let next = Cell::new(0);
         let weak = Rc::downgrade(self);
         self.measurement.start(slint::TimerMode::Repeated, Duration::from_millis(2500), move || {

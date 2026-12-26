@@ -1,15 +1,24 @@
 import { Theme } from "theme.slint";
-import { Button, Caption, IconButton, Label, ProgressBar, Sheet, Title } from "components.slint";
-import { PointerPhase, RegionItem } from "models.slint";
+import { Button, Caption, Glass, IconButton, Label, ProgressBar, Sheet, Title } from "components.slint";
+import { FindsDrawer, PlaceDrawer, RouteDrawer, RouteEnds, SearchBar, SearchPage } from "explore.slint";
+import { Explore, LocationTrouble, Panel, PointerPhase, RegionItem } from "models.slint";
 
 export component MapPage inherits Rectangle {
     in property <length> top-inset;
+    // What the keyboard and the navigation cover, and only the system's bar.
     in property <length> bottom-inset;
+    in property <length> nav-inset;
+    in property <length> system-inset;
     in property <image> frame;
     in property <[RegionItem]> regions;
     in property <string> estimate;
     in property <bool> can-download;
     in property <string> problem;
+    // Whether this system tells the app where the phone is.
+    in property <bool> has-location;
+    in property <bool> locating;
+    in property <bool> following;
+    in-out property <LocationTrouble> location-trouble;
     in-out property <bool> offline;
     in-out property <bool> naming;
     in-out property <bool> downloads-open;
@@ -20,11 +29,12 @@ export component MapPage inherits Rectangle {
     callback zoom(length, length, float);
     callback resized(length, length);
     callback offline-changed(bool);
-    callback downloads-opened;
     callback download;
     callback set-downloading(int, bool);
     callback delete-region(int);
     callback save-place(string);
+    callback locate;
+    callback open-location-settings;
 
     background: #e8e4da;
 
@@ -40,7 +50,7 @@ export component MapPage inherits Rectangle {
         source: root.frame;
         image-fit: fill;
         accessible-role: image;
-        accessible-label: @tr("Map. Saved places are also listed on the home page.");
+        accessible-label: @tr("Map. Saved places are also listed under Saved.");
     }
 
     gesture := ScaleRotateGestureHandler {
@@ -80,10 +90,13 @@ export component MapPage inherits Rectangle {
         }
     }
 
+    // What is over the map at the bottom.
+    property <length> covered: max(max(root.nav-inset, place.covers), max(finds.covers, route.covers));
+
     // What the map's data requires, on the map.
     Rectangle {
-        x: 8px;
-        y: root.height - self.height - 8px;
+        x: 14px;
+        y: root.height - self.height - 8px - root.covered;
         width: attribution.preferred-width + 12px;
         height: attribution.preferred-height + 6px;
         border-radius: 6px;
@@ -95,19 +108,19 @@ export component MapPage inherits Rectangle {
         }
     }
 
-    if root.problem != "" || root.offline: Rectangle {
-        y: root.top-inset + 12px;
+    if root.problem != "" || root.offline || root.locating: Rectangle {
+        y: root.top-inset + 132px;
         x: 16px;
-        width: min(root.width - 96px, chip.preferred-width);
+        width: min(root.width - 32px, chip.preferred-width);
         height: chip.preferred-height;
         border-radius: 16px;
-        background: root.problem != "" ? Theme.sunset : Theme.sea;
+        background: root.problem != "" ? Theme.accent : #1b1c1fcc;
         chip := HorizontalLayout {
             padding: 10px;
             padding-left: 16px;
             padding-right: 16px;
             Text {
-                text: root.problem != "" ? root.problem : @tr("Offline: showing downloaded maps");
+                text: root.problem != "" ? root.problem : root.locating ? @tr("Finding where you are…") : @tr("Offline: showing downloaded maps");
                 color: white;
                 font-size: 0.9rem;
                 overflow: elide;
@@ -115,53 +128,81 @@ export component MapPage inherits Rectangle {
         }
     }
 
+    // Within reach of a thumb, above whatever is open.
     VerticalLayout {
         x: root.width - self.width - 16px;
-        y: root.top-inset + 12px;
+        y: root.height - self.height - root.covered - 14px;
         width: Theme.touch;
         height: self.preferred-height;
-        spacing: 12px;
-        IconButton {
-            floating: true;
-            highlighted: root.offline;
-            icon: root.offline ? @image-url("icons/signal-off.svg") : @image-url("icons/signal.svg");
-            label: root.offline ? @tr("Use the internet again") : @tr("Use downloaded maps only");
-            clicked => {
-                root.offline = !root.offline;
-                root.offline-changed(root.offline);
+        spacing: 10px;
+        Glass {
+            width: Theme.touch;
+            height: 96px;
+            VerticalLayout {
+                IconButton {
+                    icon: @image-url("icons/plus.svg");
+                    label: @tr("Zoom in");
+                    clicked => { root.zoom(root.width / 2, root.height / 2, 1); }
+                }
+                IconButton {
+                    icon: @image-url("icons/minus.svg");
+                    label: @tr("Zoom out");
+                    clicked => { root.zoom(root.width / 2, root.height / 2, -1); }
+                }
             }
         }
-        IconButton {
+        if root.has-location: IconButton {
             floating: true;
-            icon: @image-url("icons/download.svg");
-            label: @tr("Offline maps");
-            clicked => {
-                root.downloads-open = true;
-                root.downloads-opened();
-            }
+            highlighted: root.following;
+            icon: @image-url("icons/locate.svg");
+            label: @tr("Show where I am");
+            clicked => { root.locate(); }
         }
-        IconButton {
-            floating: true;
-            icon: @image-url("icons/plus.svg");
-            label: @tr("Zoom in");
-            clicked => { root.zoom(root.width / 2, root.height / 2, 1); }
-        }
-        IconButton {
-            floating: true;
-            icon: @image-url("icons/minus.svg");
-            label: @tr("Zoom out");
-            clicked => { root.zoom(root.width / 2, root.height / 2, -1); }
-        }
+    }
+
+    SearchBar {
+        x: 0;
+        y: 0;
+        width: 100%;
+        top-inset: root.top-inset;
+        active: Explore.panel != Panel.route && !Explore.searching;
+    }
+    RouteEnds { page-width: root.width; top-inset: root.top-inset; }
+    place := PlaceDrawer { page-width: root.width; page-height: root.height; bottom-inset: root.system-inset; }
+    finds := FindsDrawer { page-width: root.width; page-height: root.height; bottom-inset: root.system-inset; most: root.height * 0.45; }
+    route := RouteDrawer { page-width: root.width; page-height: root.height; bottom-inset: root.system-inset; }
+    SearchPage {
+        width: 100%;
+        height: 100%;
+        top-inset: root.top-inset;
+        bottom-inset: max(root.bottom-inset, root.system-inset);
     }
 
     Sheet {
         width: 100%;
         height: 100%;
         open: root.downloads-open;
-        bottom-inset: root.bottom-inset + Theme.margin;
+        bottom-inset: max(root.bottom-inset, root.system-inset) + Theme.margin;
         dismissed => { root.downloads-open = false; }
 
         Title { text: @tr("Offline maps"); }
+        HorizontalLayout {
+            spacing: Theme.gap;
+            Label {
+                text: root.offline ? @tr("The map uses only what is downloaded.") : @tr("The map loads what is missing.");
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            IconButton {
+                highlighted: root.offline;
+                icon: root.offline ? @image-url("icons/signal-off.svg") : @image-url("icons/signal.svg");
+                label: root.offline ? @tr("Use the internet again") : @tr("Use downloaded maps only");
+                clicked => {
+                    root.offline = !root.offline;
+                    root.offline-changed(root.offline);
+                }
+            }
+        }
         Caption { text: root.estimate; }
         Button {
             text: @tr("Download this area");
@@ -197,11 +238,36 @@ export component MapPage inherits Rectangle {
         }
     }
 
-    Sheet {
+    trouble-sheet := Sheet {
+        width: 100%;
+        height: 100%;
+        open: root.location-trouble != LocationTrouble.none;
+        bottom-inset: max(root.bottom-inset, root.system-inset) + Theme.margin;
+        dismissed => { root.location-trouble = LocationTrouble.none; }
+
+        // Keeps its words while it slides away.
+        property <bool> denied;
+        property <LocationTrouble> trouble: root.location-trouble;
+        changed trouble => {
+            if (self.trouble != LocationTrouble.none) {
+                self.denied = self.trouble == LocationTrouble.denied;
+            }
+        }
+        Title { text: trouble-sheet.denied ? @tr("The app may not see your location") : @tr("Location is turned off"); }
+        Label {
+            text: trouble-sheet.denied
+                ? @tr("Allow it under Permissions to see where you are on the map. It is used only while the map is open, and we never receive it.")
+                : @tr("Turn it on for this phone to see where you are on the map.");
+        }
+        Button { text: @tr("Open the phone's settings"); clicked => { root.open-location-settings(); } }
+        Button { quiet: true; text: @tr("Not now"); clicked => { root.location-trouble = LocationTrouble.none; } }
+    }
+
+    naming-sheet := Sheet {
         width: 100%;
         height: 100%;
         open: root.naming;
-        bottom-inset: root.bottom-inset + Theme.margin;
+        bottom-inset: max(root.bottom-inset, root.system-inset) + Theme.margin;
         dismissed => { root.naming = false; }
 
         Title { text: @tr("Save this place"); }
@@ -209,7 +275,7 @@ export component MapPage inherits Rectangle {
             height: Theme.touch;
             border-radius: 14px;
             border-width: name.has-focus ? 2px : 1px;
-            border-color: name.has-focus ? Theme.sea : Theme.line;
+            border-color: name.has-focus ? Theme.ink : Theme.line;
             background: Theme.paper;
             HorizontalLayout {
                 padding-left: 14px;
@@ -222,7 +288,8 @@ export component MapPage inherits Rectangle {
                     accessible-role: text-input;
                     accessible-label: @tr("Name of the place");
                     accepted => { save.clicked(); }
-                    property <bool> shown: root.naming;
+                    // What is still hidden gets no focus.
+                    property <bool> shown: root.naming && naming-sheet.visible;
                     changed shown => {
                         if (self.shown) {
                             self.text = "";

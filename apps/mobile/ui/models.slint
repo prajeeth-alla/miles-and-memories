@@ -215,3 +215,88 @@ export global Trips {
     callback save-payment;
     callback delete-payment(string);
 }
+
+export enum Panel { none, place, finds, route }
+
+// Which place a search is for.
+export enum SearchFor { place, start, end }
+
+export enum TravelMode { drive, cycle, walk }
+
+export enum ExploreTrouble { none, unreachable, busy, nothing, no-route }
+
+export struct SpotItem {
+    title: string,
+    detail: string,
+    // From the phone, if it is known where that is.
+    distance: string,
+    saved: bool,
+    // The phone's own position.
+    here: bool,
+}
+
+// The search, the card of a place, and the way between two.
+export global Explore {
+    in-out property <bool> searching;
+    in-out property <SearchFor> search-for;
+    in-out property <string> query;
+    in property <bool> busy;
+    in-out property <ExploreTrouble> trouble;
+    in property <[SpotItem]> results;
+
+    in-out property <Panel> panel;
+    in property <[SpotItem]> finds;
+    in property <SpotItem> place;
+
+    in-out property <TravelMode> mode;
+    in property <string> start;
+    in property <string> end;
+    in property <string> straight;
+    in property <string> distance;
+    in property <string> time;
+    in property <bool> routing;
+    in property <ExploreTrouble> route-trouble;
+
+    callback open-search(SearchFor);
+    callback typed;
+    callback submit;
+    callback choose(int);
+    callback around(int);
+    callback choose-find(int);
+    callback close;
+    callback toggle-saved;
+    // From here to the place on the card, or to one that is still to be found.
+    callback directions;
+    callback swap;
+    callback set-mode(TravelMode);
+    // For systems where the UI can't open one itself.
+    callback open-link(string);
+    public function fix-the-map() {
+        if (!Platform.open-url("https://www.openstreetmap.org/fixthemap")) {
+            root.open-link("https://www.openstreetmap.org/fixthemap");
+        }
+    }
+}
+
+export enum LocationTrouble { none, denied, off }
+
+export enum AccountStep { none, email, code, deleting }
+
+export enum AccountProblem { none, email, wrong-code, too-many-codes, mail-failed, unreachable, signed-out, failed }
+
+export global Accounts {
+    // Whether this build knows a server.
+    in property <bool> configured;
+    // Of who is signed in, or empty.
+    in property <string> email;
+    in-out property <bool> busy;
+    in-out property <AccountStep> step;
+    in-out property <AccountProblem> problem;
+    in-out property <string> address;
+    in-out property <string> code;
+
+    callback send-code;
+    callback sign-in;
+    callback sign-out;
+    callback delete-account;
+}

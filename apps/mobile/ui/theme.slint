@@ -1,23 +1,45 @@
+export global Motion {
+    // The person turned the system's animations off.
+    in property <bool> still;
+}
+
 // The design tokens. Sizes of text are in rem, so they follow the system's
 // text size.
+//
+// White cards with hairlines, one red accent, and glass for all that floats
+// over something else (docs/design.md).
 export global Theme {
-    out property <color> ink: #1b2a30;
-    out property <color> ink-soft: #54656c;
-    out property <color> paper: #fbf7f1;
+    out property <color> ink: #1b1c1f;
+    out property <color> ink-soft: #5c6066;
+    out property <color> paper: #fcfcfd;
     out property <color> surface: #ffffff;
-    out property <color> line: #e7dfd3;
-    out property <color> sea: #0f4c5c;
-    out property <color> sea-soft: #e3eef0;
-    // Dark enough for white text on it at 4.5:1.
-    out property <color> sunset: #c2410c;
-    out property <color> sunset-soft: #fbe9e0;
+    // For numbers, and for what rests.
+    out property <color> tile: #f4f4f6;
+    out property <color> line: #e3e4e7;
+    // White text on it has 5:1.
+    out property <color> accent: #d81f26;
+    out property <color> accent-soft: #fdeced;
+    out property <color> good: #2e7d32;
+    out property <color> warn: #a85b00;
+
+    // Light enough to read ink on it over any map.
+    out property <color> glass: #ffffffb8;
+    out property <color> glass-line: #ffffffd9;
+    out property <length> frost: 14px;
+    out property <color> shade: #1b1c1f24;
 
     out property <length> gap: 12px;
     out property <length> margin: 20px;
-    out property <length> radius: 20px;
+    out property <length> radius: 16px;
     // The smallest target that both platforms' guidelines accept.
     out property <length> touch: 48px;
+    // What the floating navigation covers, above the system's own bar.
+    out property <length> nav: 88px;
 
-    out property <duration> quick: 140ms;
-    out property <duration> smooth: 280ms;
+    out property <duration> quick: Motion.still ? 0ms : 140ms;
+    out property <duration> smooth: Motion.still ? 0ms : 320ms;
+    out property <duration> calm: Motion.still ? 0ms : 520ms;
+    // Fast at first, and a soft landing.
+    out property <easing> glide: cubic-bezier(0.22, 1, 0.36, 1);
+    out property <easing> spring: cubic-bezier(0.34, 1.4, 0.64, 1);
 }

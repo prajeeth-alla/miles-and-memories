@@ -1,6 +1,6 @@
 // Every text that Rust shows. Slint translates @tr() in .slint files only, so
 // Rust asks here instead of writing words of its own.
-import { Problem } from "models.slint";
+import { AccountProblem, ExploreTrouble, Problem } from "models.slint";
 
 export global Strings {
     public pure function region-name(number: int) -> string { @tr("Map area {}", number) }
@@ -20,6 +20,41 @@ export global Strings {
     public pure function no-measurement() -> string { @tr("Open the map to measure") }
     public pure function no-server() -> string { @tr("This build has no server address") }
     public pure function checking() -> string { @tr("Checking…") }
+
+    // MARK: Search and routes
+
+    public pure function metres(count: int) -> string { @tr("{} m", count) }
+    public pure function kilometres(count: string) -> string { @tr("{} km", count) }
+    public pure function minutes(count: int) -> string { @tr("{} min", count) }
+    public pure function hours(hours: int, minutes: int) -> string { @tr("{0} h {1} min", hours, minutes) }
+    public pure function away(distance: string) -> string { @tr("{} away", distance) }
+    public pure function your-location() -> string { @tr("Your location") }
+    public pure function dropped-pin() -> string { @tr("Dropped pin") }
+    public pure function saved-place() -> string { @tr("Saved place") }
+    // In the order of the search's kinds.
+    out property <[string]> kinds: [
+        @tr("Restaurants"), @tr("Cafés"), @tr("Hotels"), @tr("Fuel"), @tr("Pharmacies"), @tr("ATMs"),
+    ];
+    public pure function explore-trouble(trouble: ExploreTrouble) -> string {
+        trouble == ExploreTrouble.unreachable ? @tr("No connection to the search. Saved places still work.")
+        : trouble == ExploreTrouble.busy ? @tr("The search is busy. Try again in a minute.")
+        : trouble == ExploreTrouble.nothing ? @tr("Nothing found.")
+        : trouble == ExploreTrouble.no-route ? @tr("No road leads there.")
+        : ""
+    }
+
+    // MARK: Account
+
+    public pure function account-problem(problem: AccountProblem) -> string {
+        problem == AccountProblem.email ? @tr("This doesn't look like an e-mail address.")
+        : problem == AccountProblem.wrong-code ? @tr("This code is wrong or no longer works. Check it, or send a new one.")
+        : problem == AccountProblem.too-many-codes ? @tr("Too many codes were sent to this address. Try again in an hour.")
+        : problem == AccountProblem.mail-failed ? @tr("The message couldn't be sent. Try again later.")
+        : problem == AccountProblem.unreachable ? @tr("The server can't be reached. Check your connection.")
+        : problem == AccountProblem.signed-out ? @tr("You were signed out. Your trips are still on this phone.")
+        : problem == AccountProblem.failed ? @tr("Something went wrong. Try again later.")
+        : ""
+    }
 
     // MARK: Backup
 

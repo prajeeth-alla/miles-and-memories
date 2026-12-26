@@ -1,0 +1,98 @@
+import { Theme } from "theme.slint";
+import { Backdrop, Button, Caption, Card, IconButton, Label, Section, Title } from "components.slint";
+import { PlaceItem, RegionItem } from "models.slint";
+
+export component SavedPage inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    in property <[PlaceItem]> places;
+    in property <[RegionItem]> regions;
+    callback open-map;
+    callback open-downloads;
+    callback show-place(string);
+    callback delete-place(string);
+
+    Backdrop { width: 100%; height: 100%; }
+
+    Flickable {
+        content-width: self.width;
+        content-height: page.preferred-height;
+        page := VerticalLayout {
+            width: parent.width;
+            alignment: start;
+            padding: Theme.margin;
+            padding-top: root.top-inset + Theme.margin;
+            padding-bottom: root.bottom-inset + Theme.margin;
+            spacing: 16px;
+
+            Title { text: @tr("Saved"); font-size: 1.7rem; }
+            Section { text: @tr("Places"); }
+            if root.places.length == 0: Card {
+                VerticalLayout {
+                    padding: Theme.margin;
+                    spacing: Theme.gap;
+                    Label { text: @tr("Your map is waiting for its first pin."); font-weight: 600; }
+                    Caption { text: @tr("Search for a place, tap one on the map, or press and hold anywhere. What you save stays on this phone, with or without a connection."); }
+                    Button {
+                        text: @tr("Open the map");
+                        icon: @image-url("icons/map.svg");
+                        clicked => { root.open-map(); }
+                    }
+                }
+            }
+            for place in root.places: Card {
+                accessible-role: button;
+                accessible-label: @tr("Show {} on the map", place.name);
+                accessible-action-default => { root.show-place(place.id); }
+                TouchArea { clicked => { root.show-place(place.id); } }
+                HorizontalLayout {
+                    padding: 14px;
+                    spacing: Theme.gap;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 44px;
+                            height: 44px;
+                            border-radius: 12px;
+                            background: Theme.accent-soft;
+                            Image {
+                                source: @image-url("icons/pin.svg");
+                                width: 24px;
+                                colorize: Theme.accent;
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Label { text: place.name; font-weight: 600; }
+                        Caption { text: place.position; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            icon: @image-url("icons/trash.svg");
+                            label: @tr("Delete {}", place.name);
+                            clicked => { root.delete-place(place.id); }
+                        }
+                    }
+                }
+            }
+
+            Section { text: @tr("Offline maps"); }
+            for region in root.regions: Card {
+                VerticalLayout {
+                    padding: 16px;
+                    Label { text: region.name; font-weight: 600; }
+                    Caption { text: region.status; }
+                }
+            }
+            Button {
+                quiet: true;
+                text: @tr("Manage and download maps");
+                icon: @image-url("icons/download.svg");
+                clicked => { root.open-downloads(); }
+            }
+        }
+    }
+}

@@ -12,9 +12,14 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use mm_domain::{BoundingBox, Coordinate};
-use mm_map_core::{DownloadLimits, Frame, MapConfig, MapEngine, MapNotice, RegionPlan};
+use mm_map_core::{
+    DownloadLimits, DrawnRoute, Frame, Location, MapConfig, MapEngine, MapNotice, Margins, Pointer, PointerAction,
+    RegionPlan,
+};
 
 const TILE_COLOR: [u8; 4] = [15, 76, 92, 255];
+const ROUTE_COLOR: [u8; 4] = [216, 31, 38, 255];
+const LOCATION_COLOR: [u8; 4] = [37, 99, 235, 255];
 /// The style's background, which shows where there is no tile.
 const EMPTY_COLOR: [u8; 4] = [255, 0, 255, 255];
 
@@ -200,4 +205,38 @@ fn a_downloaded_region_draws_without_a_network() {
     // The test's own check: without a download there is nothing to draw.
     assert_eq!(color_at(at(48.85, 2.35)), Some(EMPTY_COLOR), "Paris was never downloaded");
     assert_eq!(server.tiles.load(Ordering::SeqCst), requested, "nothing asked the network");
+
+    // The phone's own position, over the tiles and off again.
+    let (engine, notices) = start(server.style_url(), &cache, inside, true, DownloadLimits::OPEN_FREE_MAP);
+    let shows = |color| {
+        wait_for(&engine, &notices, |notice| matches!(notice, MapNotice::Frame(frame) if center_pixel(frame) == color));
+    };
+    shows(TILE_COLOR);
+    engine.show_location(Some(Location { at: inside, accuracy: 30.0 }));
+    shows(LOCATION_COLOR);
+    engine.show_location(None);
+    shows(TILE_COLOR);
+
+    // A way through the middle, the same way far off, and a fit that brings it back.
+    let line = vec![at(17.385, 78.476), at(17.385, 78.496)];
+    engine.show_route(Some(DrawnRoute { line: line.clone(), on_roads: true }));
+    shows(ROUTE_COLOR);
+    engine.fly_to(at(17.40, 78.486), 13.0);
+    shows(TILE_COLOR);
+    engine.fit(line, Margins::default());
+    shows(ROUTE_COLOR);
+    engine.show_route(None);
+    shows(TILE_COLOR);
+
+    // A touch in the middle says where that is.
+    let middle = |action| Pointer { id: 0, action, x: 128.0, y: 128.0 };
+    engine.pointer(middle(PointerAction::Down));
+    engine.pointer(middle(PointerAction::Up));
+    wait_for(&engine, &notices, |notice| match notice {
+        MapNotice::Tap(tap) => {
+            assert!(tap.at.metres_to(inside) < tap.metres && tap.label.is_none(), "{tap:?}");
+            true
+        }
+        _ => false,
+    });
 }

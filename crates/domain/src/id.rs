@@ -47,4 +47,4 @@ macro_rules! ids {
     )+};
 }
 
-ids!(PlaceId, TripId, MemberId, ActivityId, ExpenseId, PaymentId);
+ids!(AccountId, PlaceId, TripId, MemberId, ActivityId, ExpenseId, PaymentId);

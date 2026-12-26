@@ -37,6 +37,17 @@ impl Coordinate {
     pub fn longitude(self) -> f64 {
         self.longitude
     }
+
+    /// In a straight line over the ground, on a round Earth: at most 0.6 % off.
+    #[must_use]
+    pub fn metres_to(self, other: Self) -> f64 {
+        const EARTH: f64 = 6_371_008.8;
+        let (a, b) = (self.latitude.to_radians(), other.latitude.to_radians());
+        let north = ((b - a) / 2.0).sin();
+        let east = ((other.longitude - self.longitude).to_radians() / 2.0).sin();
+        let half = north * north + a.cos() * b.cos() * east * east;
+        2.0 * EARTH * half.sqrt().min(1.0).asin()
+    }
 }
 
 /// An area on the map. `west > east` means that it crosses the antimeridian,
@@ -56,6 +67,14 @@ impl BoundingBox {
     }
 
     #[must_use]
+    pub fn center(self) -> Coordinate {
+        let (south_west, north_east) = (self.south_west, self.north_east);
+        let width = (north_east.longitude - south_west.longitude).rem_euclid(360.0);
+        let longitude = (south_west.longitude + width / 2.0 + 180.0).rem_euclid(360.0) - 180.0;
+        Coordinate { latitude: f64::midpoint(south_west.latitude, north_east.latitude), longitude }
+    }
+
+    #[must_use]
     pub fn crosses_antimeridian(self) -> bool {
         self.south_west.longitude > self.north_east.longitude
     }
@@ -70,6 +89,25 @@ mod tests {
         assert_eq!(Coordinate::new(0.0, 190.0).unwrap().longitude(), -170.0);
         assert_eq!(Coordinate::new(0.0, -540.0).unwrap().longitude(), -180.0);
         assert_eq!(Coordinate::new(0.0, 78.5).unwrap().longitude(), 78.5);
+    }
+
+    #[test]
+    fn distances_are_those_of_the_atlas() {
+        let at = |latitude, longitude| Coordinate::new(latitude, longitude).unwrap();
+        let (paris, london) = (at(48.8566, 2.3522), at(51.5074, -0.1278));
+        assert!((paris.metres_to(london) / 1000.0 - 343.6).abs() < 1.0);
+        assert_eq!(paris.metres_to(paris), 0.0);
+        // Over the antimeridian it is the short way, and half the Earth at most.
+        assert!((at(0.0, 179.5).metres_to(at(0.0, -179.5)) / 1000.0 - 111.2).abs() < 0.1);
+        assert!((at(90.0, 0.0).metres_to(at(-90.0, 0.0)) / 1000.0 - 20_015.1).abs() < 1.0);
+    }
+
+    #[test]
+    fn the_middle_of_fiji_is_in_fiji() {
+        let at = |latitude, longitude| Coordinate::new(latitude, longitude).unwrap();
+        let fiji = BoundingBox::new(at(-20.0, 177.0), at(-16.0, -179.0)).unwrap();
+        assert_eq!(fiji.center(), at(-18.0, 179.0));
+        assert_eq!(BoundingBox::new(at(10.0, 20.0), at(30.0, 40.0)).unwrap().center(), at(20.0, 30.0));
     }
 
     #[test]

@@ -1,0 +1,496 @@
+// What floats over the map: the search, the card of a place, and the way
+// between two.
+import { Motion, Theme } from "theme.slint";
+import { Button, Caption, Glass, IconButton, Label, Tile } from "components.slint";
+import { Explore, ExploreTrouble, Panel, SearchFor, SpotItem, TravelMode } from "models.slint";
+import { Strings } from "strings.slint";
+
+component Spot inherits Rectangle {
+    in property <SpotItem> item;
+    in property <int> order;
+    callback clicked;
+    height: max(64px, line.preferred-height);
+    accessible-role: button;
+    accessible-label: root.item.title + ", " + root.item.detail + ", " + root.item.distance;
+    accessible-action-default => { root.clicked(); }
+
+    property <float> shown: 0;
+    init => { self.shown = 1; }
+    animate shown { delay: Motion.still ? 0ms : min(root.order, 8) * 35ms; duration: Theme.smooth; easing: Theme.glide; }
+    opacity: root.shown;
+
+    Rectangle {
+        border-radius: 12px;
+        background: #1b1c1f;
+        opacity: touch.pressed ? 0.06 : 0;
+        animate opacity { duration: Theme.quick; }
+    }
+    line := HorizontalLayout {
+        x: (1 - root.shown) * 24px;
+        padding: 10px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: root.item.saved ? Theme.accent-soft : #1b1c1f0d;
+                Image {
+                    source: root.item.here ? @image-url("icons/locate.svg")
+                        : root.item.saved ? @image-url("icons/bookmark.svg") : @image-url("icons/pin.svg");
+                    width: 22px;
+                    colorize: root.item.saved ? Theme.accent : Theme.ink;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Label { text: root.item.title; font-weight: 600; wrap: no-wrap; overflow: elide; }
+            if root.item.detail != "": Caption { text: root.item.detail; wrap: no-wrap; overflow: elide; }
+        }
+        if root.item.distance != "": Caption { text: root.item.distance; vertical-alignment: center; wrap: no-wrap; }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Pill inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> chosen;
+    in property <bool> glass;
+    callback clicked;
+    height: 40px;
+    min-width: inside.preferred-width;
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: root.chosen ? Theme.accent : root.glass ? Theme.glass-line : Theme.line;
+    background: root.chosen ? Theme.accent : root.glass ? Theme.glass : Theme.surface;
+    backdrop-blur: root.glass && !root.chosen ? Theme.frost : 0px;
+    animate background, border-color { duration: Theme.smooth; }
+    transform-scale: touch.pressed ? 0.95 : 1;
+    animate transform-scale { duration: Theme.smooth; easing: Theme.spring; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-item-selected: root.chosen;
+    accessible-action-default => { root.clicked(); }
+    inside := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 6px;
+        alignment: center;
+        if root.icon.width > 0: Image {
+            source: root.icon;
+            width: 20px;
+            colorize: root.chosen ? white : Theme.ink;
+        }
+        Text {
+            text: root.text;
+            color: root.chosen ? white : Theme.ink;
+            font-size: 0.9rem;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        y: -4px;
+        height: parent.height + 8px;
+        clicked => { root.clicked(); }
+    }
+}
+
+// The bar at the top, and the kinds of places around.
+export component SearchBar inherits Rectangle {
+    in property <length> top-inset;
+    in property <bool> active;
+    height: root.top-inset + 124px;
+    property <float> shown: root.active ? 1 : 0;
+    animate shown { duration: Theme.smooth; easing: Theme.glide; }
+    visible: self.shown > 0;
+
+    Glass {
+        x: 16px;
+        y: root.top-inset + 10px - (1 - root.shown) * 140px;
+        width: root.width - 32px;
+        height: 54px;
+        border-radius: 27px;
+        accessible-role: button;
+        accessible-label: @tr("Search for a place");
+        accessible-action-default => { Explore.open-search(SearchFor.place); }
+        TouchArea { clicked => { Explore.open-search(SearchFor.place); } }
+        HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 3px;
+            spacing: 12px;
+            Image { source: @image-url("icons/search.svg"); width: 22px; colorize: Theme.accent; }
+            Label {
+                text: @tr("Where to?");
+                color: Theme.ink-soft;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            IconButton {
+                y: 3px;
+                icon: @image-url("icons/route.svg");
+                label: @tr("Distance and way between two places");
+                clicked => { Explore.directions(); }
+            }
+        }
+    }
+    Flickable {
+        x: 0;
+        y: root.top-inset + 74px - (1 - root.shown) * 200px;
+        width: root.width;
+        height: 48px;
+        content-width: max(self.width, kinds.preferred-width);
+        content-height: self.height;
+        kinds := HorizontalLayout {
+            alignment: start;
+            padding: 4px;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 8px;
+            for kind[index] in Strings.kinds: Pill {
+                glass: true;
+                text: kind;
+                clicked => { Explore.around(index); }
+            }
+        }
+    }
+}
+
+// Covers the map while someone types.
+export component SearchPage inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+
+    property <float> shown: Explore.searching ? 1 : 0;
+    animate shown { duration: Theme.smooth; easing: Theme.glide; }
+    visible: self.shown > 0;
+
+    Rectangle {
+        background: #ffffffd9;
+        backdrop-blur: Theme.frost * 1.5;
+        opacity: root.shown;
+        TouchArea { }
+    }
+    bar := Rectangle {
+        x: 16px;
+        y: root.top-inset + 10px + (1 - root.shown) * 16px;
+        width: root.width - 32px;
+        height: 54px;
+        opacity: root.shown;
+        border-radius: 27px;
+        border-width: 1.5px;
+        border-color: Theme.ink;
+        background: Theme.surface;
+        HorizontalLayout {
+            padding-left: 3px;
+            padding-right: 3px;
+            IconButton {
+                y: 3px;
+                icon: @image-url("icons/back.svg");
+                label: @tr("Close the search");
+                clicked => { Explore.searching = false; }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                clip: true;
+                if input.text == "": Caption {
+                    x: 0;
+                    text: Explore.search-for == SearchFor.start ? @tr("Choose where to start")
+                        : Explore.search-for == SearchFor.end ? @tr("Choose where to go") : @tr("Place or address");
+                    font-size: 1rem;
+                    vertical-alignment: center;
+                }
+                input := TextInput {
+                    width: 100%;
+                    height: 100%;
+                    text <=> Explore.query;
+                    font-size: 1rem;
+                    color: Theme.ink;
+                    single-line: true;
+                    vertical-alignment: center;
+                    accessible-role: text-input;
+                    accessible-label: @tr("Place or address");
+                    edited => { Explore.typed(); }
+                    accepted => { Explore.submit(); }
+                    property <bool> wanted: Explore.searching;
+                    changed wanted => {
+                        if (self.wanted) { self.focus(); } else { self.clear-focus(); }
+                    }
+                }
+            }
+            if input.text != "": IconButton {
+                y: 3px;
+                icon: @image-url("icons/close.svg");
+                label: @tr("Clear");
+                clicked => { Explore.query = ""; Explore.typed(); input.focus(); }
+            }
+        }
+    }
+    Flickable {
+        x: 0;
+        y: bar.y + bar.height + 8px;
+        width: root.width;
+        height: root.height - self.y - root.bottom-inset;
+        opacity: root.shown;
+        content-width: self.width;
+        content-height: list.preferred-height;
+        list := VerticalLayout {
+            width: parent.width;
+            alignment: start;
+            padding: 10px;
+            spacing: 2px;
+            for item[index] in Explore.results: Spot {
+                item: item;
+                order: index;
+                clicked => { Explore.choose(index); }
+            }
+            if Explore.query != "": VerticalLayout {
+                padding: 10px;
+                spacing: 10px;
+                if Explore.trouble != ExploreTrouble.none: Label {
+                    text: Strings.explore-trouble(Explore.trouble);
+                    color: Theme.accent;
+                    font-weight: 600;
+                }
+                Button {
+                    text: Explore.busy ? @tr("Searching…") : @tr("Search the world");
+                    icon: @image-url("icons/search.svg");
+                    enabled: !Explore.busy;
+                    clicked => { Explore.submit(); }
+                }
+                Caption { text: @tr("This sends your words and roughly the area on the map to Photon, a search in OpenStreetMap by komoot."); }
+            }
+        }
+    }
+}
+
+// Slides up from the bottom, and leaves the map to be used.
+component Drawer inherits Glass {
+    in property <length> page-width;
+    in property <length> page-height;
+    in property <bool> open;
+    in property <length> bottom-inset;
+    in property <length> content-height;
+    // How much of the page it covers.
+    out property <length> covers: root.shown * (root.content-height + root.bottom-inset + 12px);
+    property <float> shown: root.open ? 1 : 0;
+    animate shown { duration: Theme.calm; easing: Theme.glide; }
+    visible: self.shown > 0;
+    x: 12px;
+    width: root.page-width - 24px;
+    height: root.content-height;
+    y: root.page-height - root.covers;
+    // Taps on it are no taps on the map.
+    TouchArea { }
+}
+
+export component PlaceDrawer inherits Drawer {
+    open: Explore.panel == Panel.place;
+    content-height: content.preferred-height;
+    content := VerticalLayout {
+        padding: Theme.margin;
+        spacing: 14px;
+        HorizontalLayout {
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Label { text: Explore.place.title; font-size: 1.25rem; font-weight: 700; }
+                if Explore.place.detail != "": Caption { text: Explore.place.detail; }
+                if Explore.place.distance != "": Caption {
+                    text: Strings.away(Explore.place.distance);
+                    color: Theme.accent;
+                    font-weight: 700;
+                }
+            }
+            VerticalLayout {
+                alignment: start;
+                IconButton {
+                    icon: @image-url("icons/close.svg");
+                    label: @tr("Close");
+                    clicked => { Explore.close(); }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            Button {
+                horizontal-stretch: 1;
+                text: @tr("Directions");
+                icon: @image-url("icons/route.svg");
+                clicked => { Explore.directions(); }
+            }
+            Button {
+                horizontal-stretch: 1;
+                quiet: true;
+                text: Explore.place.saved ? @tr("Remove") : @tr("Save");
+                icon: @image-url("icons/bookmark.svg");
+                clicked => { Explore.toggle-saved(); }
+            }
+        }
+    }
+}
+
+export component FindsDrawer inherits Drawer {
+    in property <length> most;
+    open: Explore.panel == Panel.finds;
+    content-height: min(root.most, content.preferred-height);
+    Flickable {
+        width: 100%;
+        height: 100%;
+        content-width: self.width;
+        content-height: content.preferred-height;
+        content := VerticalLayout {
+            width: parent.width;
+            alignment: start;
+            padding: 10px;
+            HorizontalLayout {
+                padding-left: 10px;
+                Label {
+                    text: Explore.busy ? @tr("Searching…") : @tr("In this area");
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                IconButton {
+                    icon: @image-url("icons/close.svg");
+                    label: @tr("Close");
+                    clicked => { Explore.close(); }
+                }
+            }
+            if Explore.trouble != ExploreTrouble.none: Label {
+                text: "  " + Strings.explore-trouble(Explore.trouble);
+                color: Theme.accent;
+                font-weight: 600;
+            }
+            for item[index] in Explore.finds: Spot {
+                item: item;
+                order: index;
+                clicked => { Explore.choose-find(index); }
+            }
+        }
+    }
+}
+
+component End inherits Rectangle {
+    in property <string> text;
+    in property <string> hint;
+    callback clicked;
+    height: 44px;
+    border-radius: 12px;
+    background: #1b1c1f0d;
+    accessible-role: button;
+    accessible-label: root.hint;
+    accessible-value: root.text;
+    accessible-action-default => { root.clicked(); }
+    Label {
+        x: 14px;
+        width: parent.width - 28px;
+        height: 100%;
+        text: root.text != "" ? root.text : root.hint;
+        color: root.text != "" ? Theme.ink : Theme.ink-soft;
+        font-weight: root.text != "" ? 600 : 400;
+        vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+// From where to where, at the top.
+export component RouteEnds inherits Glass {
+    in property <length> page-width;
+    in property <length> top-inset;
+    property <float> shown: Explore.panel == Panel.route ? 1 : 0;
+    animate shown { duration: Theme.calm; easing: Theme.glide; }
+    visible: self.shown > 0;
+    x: 12px;
+    y: root.top-inset + 10px - (1 - self.shown) * 200px;
+    width: root.page-width - 24px;
+    height: 116px;
+    TouchArea { }
+    HorizontalLayout {
+        padding: 10px;
+        spacing: 4px;
+        VerticalLayout {
+            alignment: start;
+            IconButton { icon: @image-url("icons/back.svg"); label: @tr("Close"); clicked => { Explore.close(); } }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            End { text: Explore.start; hint: @tr("Choose where to start"); clicked => { Explore.open-search(SearchFor.start); } }
+            End { text: Explore.end; hint: @tr("Choose where to go"); clicked => { Explore.open-search(SearchFor.end); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton { icon: @image-url("icons/swap.svg"); label: @tr("Swap start and end"); clicked => { Explore.swap(); } }
+        }
+    }
+}
+
+export component RouteDrawer inherits Drawer {
+    open: Explore.panel == Panel.route;
+    content-height: content.preferred-height;
+    content := VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 8px;
+            Pill {
+                horizontal-stretch: 1;
+                text: @tr("Drive");
+                icon: @image-url("icons/car.svg");
+                chosen: Explore.mode == TravelMode.drive;
+                clicked => { Explore.set-mode(TravelMode.drive); }
+            }
+            Pill {
+                horizontal-stretch: 1;
+                text: @tr("Cycle");
+                icon: @image-url("icons/cycle.svg");
+                chosen: Explore.mode == TravelMode.cycle;
+                clicked => { Explore.set-mode(TravelMode.cycle); }
+            }
+            Pill {
+                horizontal-stretch: 1;
+                text: @tr("Walk");
+                icon: @image-url("icons/walk.svg");
+                chosen: Explore.mode == TravelMode.walk;
+                clicked => { Explore.set-mode(TravelMode.walk); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Tile { label: @tr("By road"); value: Explore.distance != "" ? Explore.distance : Explore.routing ? "…" : "–"; strong: true; }
+            Tile { label: @tr("Time, estimated"); value: Explore.time != "" ? Explore.time : Explore.routing ? "…" : "–"; }
+            Tile { label: @tr("Straight line"); value: Explore.straight != "" ? Explore.straight : "–"; }
+        }
+        if Explore.route-trouble != ExploreTrouble.none: Label {
+            text: Explore.route-trouble == ExploreTrouble.no-route ? Strings.explore-trouble(Explore.route-trouble)
+                : @tr("No route right now. The straight line needs no connection.");
+            color: Theme.accent;
+            font-weight: 600;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Caption {
+                text: @tr("Without traffic. Both places are sent to the route service of FOSSGIS. © OpenStreetMap");
+                font-size: 0.74rem;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                width: fix.preferred-width + 16px;
+                height: 40px;
+                accessible-role: button;
+                accessible-label: fix.text;
+                accessible-action-default => { Explore.fix-the-map(); }
+                fix := Text { text: @tr("Fix the map"); font-size: 0.8rem; font-weight: 700; color: Theme.accent; }
+                TouchArea { clicked => { Explore.fix-the-map(); } }
+            }
+        }
+    }
+}

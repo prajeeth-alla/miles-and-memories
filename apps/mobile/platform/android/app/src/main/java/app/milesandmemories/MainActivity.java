@@ -4,18 +4,82 @@ import android.app.NativeActivity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
+import android.provider.Settings;
+import android.util.Log;
 
-/** Lets the person choose a file, whose answer Android gives to Java only. The rest of the app is Rust. */
+/** What Android tells only to Java: the answers of its file picker and of its question for the location. The rest of the app is Rust. */
 public final class MainActivity extends NativeActivity {
     // The same numbers are in android.rs.
     private static final int SAVE = 1;
     private static final int OPEN = 2;
     private static final int FAILED = -1;
 
+    private Locator locator;
+
     static {
         // Android loads it for the activity too, but finds fileChosen only so.
         System.loadLibrary("miles_and_memories");
+    }
+
+    @Override
+    protected void onCreate(Bundle state) {
+        // Before Rust starts, which asks for it.
+        locator = new Locator(this);
+        super.onCreate(state);
+    }
+
+    @Override
+    protected void onDestroy() {
+        locator.stop();
+        super.onDestroy();
+    }
+
+    // Called by Rust, from its own thread.
+
+    void followLocation(boolean ask) {
+        runOnUiThread(() -> locator.follow(ask));
+    }
+
+    void stopLocation() {
+        runOnUiThread(locator::stop);
+    }
+
+    void openLocationSettings(boolean permission) {
+        runOnUiThread(() -> locator.openSettings(permission));
+    }
+
+    void openLink(String url) {
+        runOnUiThread(() -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            } catch (ActivityNotFoundException noBrowser) {
+                Log.w("mm", "there is no browser");
+            }
+        });
+    }
+
+    /** Whether the system's animations are turned off. */
+    boolean wantsStillness() {
+        return Settings.Global.getFloat(getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1) == 0;
+    }
+
+    byte[] seal(byte[] secret) throws Exception {
+        return Vault.seal(secret);
+    }
+
+    byte[] unseal(byte[] sealed) throws Exception {
+        return Vault.unseal(sealed);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        // Without results the question was cut short, by a turn of the phone for example.
+        if (request == Locator.PERMISSION && results.length > 0) {
+            locator.answered();
+        }
     }
 
     /** Takes over the file descriptor, or gets FAILED. */
@@ -58,7 +122,7 @@ public final class MainActivity extends NativeActivity {
                     descriptor = file.detachFd();
                 }
             } catch (Exception error) {
-                android.util.Log.w("MilesAndMemories", "can't open the chosen file", error);
+                Log.w("MilesAndMemories", "can't open the chosen file", error);
             }
             fileChosen(request, descriptor);
         }).start();

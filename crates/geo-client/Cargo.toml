@@ -1,0 +1,19 @@
+[package]
+name = "mm-geo-client"
+description = "Finds places and routes with services built on OpenStreetMap, behind types of our own."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+mm-domain.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

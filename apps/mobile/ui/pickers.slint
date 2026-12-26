@@ -35,7 +35,7 @@ component Cell inherits Rectangle {
         width: min(parent.width, 44px);
         height: min(parent.height, 40px);
         border-radius: self.height / 2;
-        background: root.chosen ? Theme.sea : touch.pressed ? Theme.sea-soft : transparent;
+        background: root.chosen ? Theme.accent : touch.pressed ? Theme.tile : transparent;
     }
     Text {
         text: root.text;

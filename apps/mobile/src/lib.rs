@@ -3,10 +3,14 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "slint's generated code")]
 
+mod account;
 mod app;
 mod backup;
+mod explore;
+mod location;
 mod stats;
 mod trips;
+mod vault;
 
 #[cfg(target_os = "android")]
 mod android;

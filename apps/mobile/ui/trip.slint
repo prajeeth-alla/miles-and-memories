@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Button, Caption, Card, IconButton, Label, ProgressBar, Sheet, Title } from "components.slint";
+import { Backdrop, Button, Caption, Card, IconButton, Label, ProgressBar, Section, Sheet, Title } from "components.slint";
 import { Form, PlaceItem, SplitKind, Trips } from "models.slint";
 import { Chip, ChipRow, DateField, Field, FormPage, TimeField } from "forms.slint";
 import { Strings } from "strings.slint";
@@ -34,11 +34,11 @@ component PlanTab inherits VerticalLayout {
                     VerticalLayout {
                         alignment: center;
                         spacing: 1px;
-                        if activity.time != "": Caption { text: activity.time; color: Theme.sea; font-weight: 700; }
+                        if activity.time != "": Caption { text: activity.time; color: Theme.ink-soft; font-weight: 700; }
                         Label { text: activity.title; font-weight: 600; }
                         if activity.detail != "": Caption { text: activity.detail; }
                         if activity.notes != "": Caption { text: activity.notes; }
-                        if activity.warning != "": Caption { text: activity.warning; color: Theme.sunset; font-weight: 600; }
+                        if activity.warning != "": Caption { text: activity.warning; color: Theme.warn; font-weight: 600; }
                     }
                 }
                 if activity.on-map: IconButton {
@@ -133,11 +133,11 @@ component BalancesTab inherits VerticalLayout {
                 spacing: 8px;
                 Label { text: balance.name; font-weight: 600; horizontal-stretch: 1; }
                 Caption { text: balance.text; vertical-alignment: center; }
-                Label { text: balance.amount; font-weight: 700; wrap: no-wrap; color: balance.owes ? Theme.sunset : Theme.sea; }
+                Label { text: balance.amount; font-weight: 700; wrap: no-wrap; color: balance.owes ? Theme.accent : Theme.good; }
             }
         }
     }
-    if Trips.transfers.length > 0: Title { text: @tr("To settle up"); }
+    if Trips.transfers.length > 0: Section { text: @tr("To settle up"); }
     for transfer in Trips.transfers: Card {
         VerticalLayout {
             padding: 16px;
@@ -153,7 +153,7 @@ component BalancesTab inherits VerticalLayout {
             }
         }
     }
-    if Trips.payments.length > 0: Title { text: @tr("Payments"); }
+    if Trips.payments.length > 0: Section { text: @tr("Payments"); }
     for payment in Trips.payments: Card {
         HorizontalLayout {
             padding: 16px;
@@ -229,7 +229,7 @@ export component TripPage inherits Rectangle {
     property <string> id: Trips.trip.id;
     changed id => { self.tab = Tab.plan; }
 
-    background: Theme.paper;
+    Backdrop { width: 100%; height: 100%; }
     TouchArea { }
 
     header := VerticalLayout {

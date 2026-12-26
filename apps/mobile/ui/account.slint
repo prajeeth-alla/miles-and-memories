@@ -1,0 +1,80 @@
+import { Theme } from "theme.slint";
+import { Button, Caption, Card, Label, Title } from "components.slint";
+import { Field, FormPage } from "forms.slint";
+import { Accounts, AccountProblem, AccountStep } from "models.slint";
+import { Strings } from "strings.slint";
+
+export component AccountCard inherits Card {
+    VerticalLayout {
+        padding: Theme.margin;
+        spacing: 14px;
+        if Accounts.email != "": VerticalLayout {
+            Caption { text: @tr("Signed in as"); }
+            Label { text: Accounts.email; font-weight: 600; }
+        }
+        Caption {
+            text: !Accounts.configured ? @tr("This build has no server address, so nobody can sign in yet. Everything on this phone works without an account.")
+                : Accounts.email == "" ? @tr("You don't need an account: everything on this phone works without one. Sharing trips with others will need it.")
+                : @tr("Your trips are still only on this phone. Sharing them comes later.");
+        }
+        if Accounts.problem != AccountProblem.none && Accounts.step == AccountStep.none: Label {
+            text: Strings.account-problem(Accounts.problem);
+            color: Theme.accent;
+            font-weight: 600;
+        }
+        if Accounts.configured && Accounts.email == "": Button {
+            text: @tr("Sign in or create an account");
+            enabled: !Accounts.busy;
+            clicked => {
+                Accounts.problem = AccountProblem.none;
+                Accounts.step = AccountStep.email;
+            }
+        }
+        if Accounts.email != "": Button {
+            quiet: true;
+            text: @tr("Sign out");
+            enabled: !Accounts.busy;
+            clicked => { Accounts.sign-out(); }
+        }
+        if Accounts.email != "": Button {
+            quiet: true;
+            text: @tr("Delete the account");
+            enabled: !Accounts.busy;
+            clicked => {
+                Accounts.problem = AccountProblem.none;
+                Accounts.step = AccountStep.deleting;
+            }
+        }
+    }
+}
+
+export component EmailPage inherits FormPage {
+    title: @tr("Sign in");
+    save-text: Accounts.busy ? @tr("Sending…") : @tr("Send me a code");
+    problem: Strings.account-problem(Accounts.problem);
+    cancelled => { Accounts.step = AccountStep.none; Accounts.problem = AccountProblem.none; }
+    saved => { Accounts.send-code(); }
+    Label { text: @tr("We send a code to your e-mail address. There is no password to remember."); }
+    Field {
+        label: @tr("E-mail address");
+        text <=> Accounts.address;
+        accepted => { Accounts.send-code(); }
+    }
+    Caption { text: @tr("The first time, this creates your account. We keep only your address."); }
+}
+
+export component CodePage inherits FormPage {
+    title: @tr("Enter the code");
+    save-text: Accounts.busy ? @tr("Signing in…") : @tr("Sign in");
+    problem: Strings.account-problem(Accounts.problem);
+    cancelled => { Accounts.step = AccountStep.email; Accounts.problem = AccountProblem.none; }
+    saved => { Accounts.sign-in(); }
+    Label { text: @tr("We sent 6 digits to {}. They work for 10 minutes.", Accounts.address); }
+    Field {
+        label: @tr("Code");
+        input-type: InputType.number;
+        text <=> Accounts.code;
+        accepted => { Accounts.sign-in(); }
+    }
+    Caption { text: @tr("Nothing there? Look in the spam folder, or go back and send another one."); }
+}

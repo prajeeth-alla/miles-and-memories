@@ -17,11 +17,87 @@ export component Title inherits Label {
     accessible-role: text;
 }
 
+// The heading of a part of a page.
+export component Section inherits HorizontalLayout {
+    in property <string> text;
+    spacing: 10px;
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            property <length> grown: 0;
+            init => { self.grown = 18px; }
+            animate grown { duration: Theme.calm; easing: Theme.glide; }
+            width: 4px;
+            height: self.grown;
+            border-radius: 1px;
+            background: @linear-gradient(180deg, #ef5a5f 0%, Theme.accent 100%);
+        }
+    }
+    Label { text: root.text; font-size: 1.12rem; font-weight: 700; horizontal-stretch: 1; }
+}
+
+// What the pages stand on: a journey in faint lines.
+export component Backdrop inherits Rectangle {
+    background: Theme.paper;
+    clip: true;
+    Image {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        source: @image-url("art/journey.svg");
+        image-fit: cover;
+        opacity: 0.55;
+    }
+}
+
 export component Card inherits Rectangle {
     background: Theme.surface;
     border-radius: Theme.radius;
     border-width: 1px;
     border-color: Theme.line;
+    drop-shadow-blur: 6px;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-color: #1b1c1f14;
+}
+
+// Floats over the map, and lets it through.
+export component Glass inherits Rectangle {
+    background: Theme.glass;
+    border-radius: 24px;
+    border-width: 1px;
+    border-color: Theme.glass-line;
+    backdrop-blur: Theme.frost;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.shade;
+}
+
+// A number and what it says.
+export component Tile inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> strong;
+    horizontal-stretch: 1;
+    min-width: 0;
+    preferred-width: 0;
+    border-radius: 12px;
+    background: #1b1c1f0d;
+    accessible-role: text;
+    accessible-label: root.label + ": " + root.value;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 2px;
+        Caption { text: root.label; font-size: 0.78rem; wrap: no-wrap; overflow: elide; }
+        Label {
+            text: root.value;
+            font-size: 1.12rem;
+            font-weight: 700;
+            color: root.strong ? Theme.accent : Theme.ink;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+    }
 }
 
 export component Button inherits Rectangle {
@@ -38,9 +114,13 @@ export component Button inherits Rectangle {
 
     min-height: Theme.touch;
     border-radius: self.height / 2;
-    background: root.quiet ? Theme.sea-soft : Theme.sunset;
-    opacity: !root.enabled ? 0.45 : touch.pressed ? 0.8 : 1;
-    animate opacity { duration: Theme.quick; }
+    background: !root.quiet ? Theme.accent : touch.pressed ? Theme.tile : Theme.surface;
+    border-width: root.quiet ? 1px : 0px;
+    border-color: #8a8d93;
+    opacity: root.enabled ? 1 : 0.45;
+    transform-scale: touch.pressed ? 0.97 : 1;
+    animate opacity, background { duration: Theme.quick; }
+    animate transform-scale { duration: Theme.smooth; easing: Theme.spring; }
 
     HorizontalLayout {
         padding-left: 20px;
@@ -54,7 +134,7 @@ export component Button inherits Rectangle {
         }
         label := Text {
             text: root.text;
-            color: root.quiet ? Theme.sea : white;
+            color: root.quiet ? Theme.ink : white;
             font-size: 1rem;
             font-weight: 600;
             vertical-alignment: center;
@@ -82,17 +162,22 @@ export component IconButton inherits Rectangle {
     width: Theme.touch;
     height: Theme.touch;
     border-radius: self.width / 2;
-    background: root.highlighted ? Theme.sunset : root.floating ? Theme.surface : touch.pressed ? Theme.sea-soft : transparent;
-    drop-shadow-blur: root.floating ? 10px : 0px;
-    drop-shadow-offset-y: root.floating ? 2px : 0px;
-    drop-shadow-color: root.floating ? #00000030 : transparent;
-    animate background { duration: Theme.quick; }
+    background: root.highlighted ? Theme.accent : root.floating ? Theme.glass : touch.pressed ? Theme.tile : transparent;
+    border-width: root.floating ? 1px : 0px;
+    border-color: Theme.glass-line;
+    backdrop-blur: root.floating && !root.highlighted ? Theme.frost : 0px;
+    drop-shadow-blur: root.floating ? 14px : 0px;
+    drop-shadow-offset-y: root.floating ? 3px : 0px;
+    drop-shadow-color: root.floating ? Theme.shade : transparent;
+    transform-scale: touch.pressed ? 0.9 : 1;
+    animate background { duration: Theme.smooth; }
+    animate transform-scale { duration: Theme.smooth; easing: Theme.spring; }
 
     Image {
         source: root.icon;
         width: 24px;
         height: 24px;
-        colorize: root.highlighted ? white : Theme.sea;
+        colorize: root.highlighted ? white : Theme.ink;
     }
 
     touch := TouchArea {
@@ -112,14 +197,14 @@ export component ProgressBar inherits Rectangle {
 
     height: 8px;
     border-radius: 4px;
-    background: Theme.sea-soft;
+    background: Theme.tile;
     clip: true;
     Rectangle {
         x: 0;
         width: parent.width * clamp(root.progress, 0, 1);
         border-radius: 4px;
-        background: Theme.sunset;
-        animate width { duration: Theme.smooth; easing: ease-out; }
+        background: Theme.accent;
+        animate width { duration: Theme.calm; easing: Theme.glide; }
     }
 }
 
@@ -131,10 +216,10 @@ export component Sheet inherits Rectangle {
 
     visible: self.shade > 0;
     private property <float> shade: root.open ? 1 : 0;
-    animate shade { duration: Theme.smooth; easing: ease-out; }
+    animate shade { duration: Theme.smooth; easing: Theme.glide; }
 
     Rectangle {
-        background: #0b1c2266;
+        background: #1b1c1f59;
         opacity: root.shade;
         TouchArea {
             enabled: root.open;
@@ -145,9 +230,10 @@ export component Sheet inherits Rectangle {
     panel := Rectangle {
         y: root.height - self.height * root.shade;
         height: content.preferred-height + 24px;
-        background: Theme.surface;
+        background: #ffffffe0;
         border-top-left-radius: 28px;
         border-top-right-radius: 28px;
+        backdrop-blur: Theme.frost;
         // Taps on the sheet are not taps on the scrim.
         TouchArea { }
         content := VerticalLayout {

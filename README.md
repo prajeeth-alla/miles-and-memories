@@ -24,13 +24,14 @@ What you need first is in [docs/setup.md](docs/setup.md).
 | `crates/expense-engine` | Splits expenses and settles debts, in whole minor units. No I/O |
 | `crates/map-core` | The map: rendering, gestures, offline areas |
 | `crates/offline-storage` | The device's SQLite database and its migrations |
+| `crates/geo-client` | Finds places and routes with services on OpenStreetMap |
 | `crates/api-client` | The app's side of the server's API |
 
 ## Documents
 
 - Progress by phase: [docs/progress.md](docs/progress.md)
 - Phase 0: [framework](docs/phase-0/framework.md) · [maps](docs/phase-0/maps.md) · [architecture](docs/phase-0/architecture.md) · [dependencies and binary size](docs/phase-0/binary-size.md) · [plan and acceptance](docs/phase-0/plan.md) · [costs](docs/phase-0/costs.md) · [results](docs/phase-0/results.md)
-- Decisions: [UI framework](docs/adr/0001-ui-framework.md) · [map engine](docs/adr/0002-map-engine.md) · [SQLite](docs/adr/0003-sqlite.md) · [map embedding](docs/adr/0004-map-embedding.md) · [expenses](docs/adr/0005-expenses.md) · [backup](docs/adr/0006-backup.md)
+- Decisions: [UI framework](docs/adr/0001-ui-framework.md) · [map engine](docs/adr/0002-map-engine.md) · [SQLite](docs/adr/0003-sqlite.md) · [map embedding](docs/adr/0004-map-embedding.md) · [expenses](docs/adr/0005-expenses.md) · [backup](docs/adr/0006-backup.md) · [accounts](docs/adr/0007-accounts.md)
 - Work: [setup, build and test](docs/setup.md) · [release and signing](docs/release.md) · [server API](docs/api.md)
 
 Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, tiles by [OpenFreeMap](https://openfreemap.org) in the [OpenMapTiles](https://openmaptiles.org) schema.

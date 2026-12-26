@@ -6,8 +6,11 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use mln_rs::mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode};
-use mln_rs::mln_engine::geo::ScreenCoordinate;
+use mln_rs::geo_types::Geometry;
+use mln_rs::mln_engine::camera::{
+    AnimationOptions, CameraFitArea, CameraFitOptions, CameraOptions, CameraUpdate, CameraUpdateMode,
+};
+use mln_rs::mln_engine::geo::{EdgeInsets, ScreenCoordinate};
 use mln_rs::mln_engine::gestures::{
     DragAction, GestureEvent, GestureRecognizer, Input, NextTick, PointerFlags, PointerKind,
 };
@@ -16,17 +19,24 @@ use mln_rs::mln_engine::storage::offline::{
     OfflineRegionDefinition, OfflineRegionDownloadState, OfflineRegionObserver, OfflineRegionStatus,
     OfflineTilePyramidRegionDefinition,
 };
+use mln_rs::mln_style::feature::Value;
 use mln_rs::mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_rs::mln_style::size::Size;
 use mln_rs::{
     BuiltinSourcesExt, Context, ContextOptions, DemandMode, FrameDisposition, GeoJsonSourceOptions, LogicalExtent, Map,
-    MapOptions, MapTarget, NetworkMode, parse_geojson, set_network_mode,
+    MapOptions, MapTarget, NetworkMode, RenderedQueryGeometry, RenderedQueryOptions, parse_geojson, set_network_mode,
 };
 use mm_domain::{BoundingBox, Coordinate, SavedPlace};
 
 use crate::region::{DownloadLimits, RegionPlan, RegionProgress, SavedRegion};
 
 const PLACES: &str = "mm-places";
+const LOCATION: &str = "mm-location";
+const ROUTE: &str = "mm-route";
+const FINDS: &str = "mm-finds";
+const FOCUS: &str = "mm-focus";
+/// How far from a finger a place still counts as touched, in logical pixels.
+const REACH: f64 = 22.0;
 
 pub struct MapConfig {
     pub style_url: String,
@@ -93,11 +103,38 @@ pub struct Pinch {
     pub degrees: f64,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tap {
+    pub at: Coordinate,
+    /// How far a finger reaches there.
+    pub metres: f64,
+    /// The name on the map that it touched, and what bears it.
+    pub label: Option<(String, Coordinate)>,
+}
+
+/// The way between two places, to draw.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawnRoute {
+    pub line: Vec<Coordinate>,
+    /// Follows roads. Otherwise it is a straight line, and looks like one.
+    pub on_roads: bool,
+}
+
+/// What covers the map's edges, in logical pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Margins {
+    pub top: f64,
+    pub bottom: f64,
+    pub sides: f64,
+}
+
 /// What the map tells the app, from a thread of the map's.
 pub enum MapNotice {
     /// A new frame. The next one waits for [`MapEngine::frame_shown`].
     Frame(Frame),
     LongPress(Coordinate),
+    /// Someone touched the map, maybe a place that it names.
+    Tap(Tap),
     /// The visible area, after the map moved.
     Viewport {
         bounds: BoundingBox,
@@ -125,7 +162,13 @@ enum Command {
     Zoom { x: f64, y: f64, levels: f64 },
     Resize { size: (u32, u32), scale: f64 },
     FlyTo(Coordinate, f64),
+    CenterOn(Coordinate),
     Places(Vec<SavedPlace>),
+    Location(Option<Location>),
+    Route(Option<DrawnRoute>),
+    Finds(Vec<Coordinate>),
+    Focus(Option<Coordinate>),
+    Fit(Vec<Coordinate>, Margins),
     Offline(bool),
     Download(RegionPlan),
     SetDownloading(i64, bool),
@@ -133,6 +176,13 @@ enum Command {
     DeleteRegion(i64),
     TrimMemory,
     Stop,
+}
+
+/// Where the phone is, and how many metres it may be off.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Location {
+    pub at: Coordinate,
+    pub accuracy: f64,
 }
 
 /// The handle to the map's thread. Dropping it stops the thread.
@@ -195,6 +245,36 @@ impl MapEngine {
         self.send(Command::FlyTo(center, zoom));
     }
 
+    /// Moves there, and leaves the zoom alone.
+    pub fn center_on(&self, center: Coordinate) {
+        self.send(Command::CenterOn(center));
+    }
+
+    /// Draws where the phone is, or takes it off the map.
+    pub fn show_location(&self, location: Option<Location>) {
+        self.send(Command::Location(location));
+    }
+
+    /// Draws the way between two places, or takes it off.
+    pub fn show_route(&self, route: Option<DrawnRoute>) {
+        self.send(Command::Route(route));
+    }
+
+    /// Marks what a search found.
+    pub fn show_finds(&self, places: Vec<Coordinate>) {
+        self.send(Command::Finds(places));
+    }
+
+    /// Marks the one place that the app is showing.
+    pub fn show_focus(&self, place: Option<Coordinate>) {
+        self.send(Command::Focus(place));
+    }
+
+    /// Moves so that all of these are in sight.
+    pub fn fit(&self, places: Vec<Coordinate>, margins: Margins) {
+        self.send(Command::Fit(places, margins));
+    }
+
     pub fn show_places(&self, places: Vec<SavedPlace>) {
         self.send(Command::Places(places));
     }
@@ -243,6 +323,10 @@ struct Worker {
     style_url: String,
     started: Instant,
     places: Vec<SavedPlace>,
+    location: Option<Location>,
+    route: Option<DrawnRoute>,
+    finds: Vec<Coordinate>,
+    focus: Option<Coordinate>,
     style_loaded: bool,
     visible: bool,
     /// The app is still showing the last frame.
@@ -280,6 +364,10 @@ impl Worker {
             style_url: config.style_url,
             started: Instant::now(),
             places: Vec::new(),
+            location: None,
+            route: None,
+            finds: Vec::new(),
+            focus: None,
             style_loaded: false,
             visible: true,
             frame_pending: false,
@@ -378,6 +466,31 @@ impl Worker {
                     ..Default::default()
                 });
             }
+            Command::CenterOn(center) => {
+                self.recognizer.camera_mut().update_camera(&CameraUpdate {
+                    mode: CameraUpdateMode::Ease,
+                    camera: CameraOptions { center: Some(lat_lng(center)?), ..Default::default() },
+                    animation: AnimationOptions { duration: Some(Duration::from_millis(500)), ..Default::default() },
+                    ..Default::default()
+                });
+            }
+            Command::Location(location) => {
+                self.location = location;
+                self.draw_location()?;
+            }
+            Command::Route(route) => {
+                self.route = route;
+                self.draw_route()?;
+            }
+            Command::Finds(finds) => {
+                self.finds = finds;
+                self.draw_finds()?;
+            }
+            Command::Focus(focus) => {
+                self.focus = focus;
+                self.draw_focus()?;
+            }
+            Command::Fit(places, margins) => self.fit(&places, margins)?,
             Command::Places(places) => {
                 self.places = places;
                 self.draw_places()?;
@@ -462,13 +575,73 @@ impl Worker {
 
     fn report_gestures(&mut self) {
         for event in self.recognizer.take_events() {
-            if let GestureEvent::LongPress { position, .. } = event
-                && let Ok(at) = self.recognizer.camera().lat_lng_for_pixel(&position, WrapMode::Wrapped)
-                && let Ok(at) = Coordinate::new(at.latitude(), at.longitude())
-            {
-                (self.notify)(MapNotice::LongPress(at));
+            match event {
+                GestureEvent::LongPress { position, .. } => {
+                    if let Some(at) = self.coordinate_at(&position) {
+                        (self.notify)(MapNotice::LongPress(at));
+                    }
+                }
+                GestureEvent::SingleTap { position, .. } => {
+                    if let Some(at) = self.coordinate_at(&position) {
+                        let edge = self.coordinate_at(&ScreenCoordinate::new(position.x + REACH, position.y));
+                        let metres = edge.map_or(0.0, |edge| at.metres_to(edge));
+                        let label = self.label_at(&position);
+                        (self.notify)(MapNotice::Tap(Tap { at, metres, label }));
+                    }
+                }
+                _ => {}
             }
         }
+    }
+
+    fn coordinate_at(&self, position: &ScreenCoordinate) -> Option<Coordinate> {
+        let at = self.recognizer.camera().lat_lng_for_pixel(position, WrapMode::Wrapped).ok()?;
+        Coordinate::new(at.latitude(), at.longitude()).ok()
+    }
+
+    /// The place whose name or sign is drawn there. Streets have no one point
+    /// to go to, so they don't count.
+    fn label_at(&mut self, position: &ScreenCoordinate) -> Option<(String, Coordinate)> {
+        let half = REACH / 2.0;
+        let around = RenderedQueryGeometry::Box {
+            min: ScreenCoordinate::new(position.x - half, position.y - half),
+            max: ScreenCoordinate::new(position.x + half, position.y + half),
+        };
+        let found = self.recognizer.camera_mut().query_rendered_features(&around, &RenderedQueryOptions::default());
+        found.ok()?.into_iter().find_map(|feature| {
+            if !matches!(feature.source_layer.as_str(), "poi" | "place" | "aerodrome_label") {
+                return None;
+            }
+            let Some(Geometry::Point(point)) = feature.geometry else { return None };
+            // As the map writes it: in Latin letters, where there are some.
+            let name = ["name:latin", "name"].iter().find_map(|key| match feature.properties.get(*key) {
+                Some(Value::String(name)) if !name.is_empty() => Some(name.clone()),
+                _ => None,
+            })?;
+            Some((name, Coordinate::new(point.y(), point.x()).ok()?))
+        })
+    }
+
+    fn fit(&mut self, places: &[Coordinate], margins: Margins) -> Result<(), Failure> {
+        let places = places.iter().map(|place| lat_lng(*place)).collect::<Result<Vec<_>, _>>()?;
+        if places.is_empty() {
+            return Ok(());
+        }
+        let Margins { top, bottom, sides } = margins;
+        let options = CameraFitOptions {
+            margin: EdgeInsets { top, bottom, left: sides, right: sides },
+            max_zoom: Some(16.0),
+            ..Default::default()
+        };
+        let map = self.recognizer.camera_mut();
+        let camera = map.camera_for(&CameraFitArea::Coordinates(places), &options)?;
+        map.update_camera(&CameraUpdate {
+            mode: CameraUpdateMode::Fly,
+            camera,
+            animation: AnimationOptions { duration: Some(Duration::from_millis(900)), ..Default::default() },
+            ..Default::default()
+        });
+        Ok(())
     }
 
     fn report_events(&mut self) {
@@ -476,7 +649,7 @@ impl Worker {
             match event {
                 MapEvent::StyleLoaded => {
                     self.style_loaded = true;
-                    if let Err(error) = self.draw_places() {
+                    if let Err(error) = self.draw_all() {
                         self.problem(&error.to_string());
                     }
                 }
@@ -502,11 +675,71 @@ impl Worker {
         }
     }
 
+    /// Everything of the app's own, the lowest first.
+    fn draw_all(&mut self) -> Result<(), Failure> {
+        self.draw_route()?;
+        self.draw_places()?;
+        self.draw_finds()?;
+        self.draw_location()?;
+        self.draw_focus()
+    }
+
+    fn draw_route(&mut self) -> Result<(), Failure> {
+        let features: Vec<_> = self
+            .route
+            .iter()
+            .map(|route| {
+                // Over the antimeridian it goes on, instead of around the world.
+                let mut last = route.line.first().map_or(0.0, |at| at.longitude());
+                let line: Vec<_> = route
+                    .line
+                    .iter()
+                    .map(|at| {
+                        last += (at.longitude() - last + 180.0).rem_euclid(360.0) - 180.0;
+                        [last, at.latitude()]
+                    })
+                    .collect();
+                serde_json::json!({
+                    "type": "Feature", "properties": { "roads": route.on_roads },
+                    "geometry": { "type": "LineString", "coordinates": line },
+                })
+            })
+            .collect();
+        let line = |id: &str, roads: bool, paint: serde_json::Value| {
+            serde_json::json!({
+                "id": id, "type": "line", "source": ROUTE, "paint": paint,
+                "filter": ["==", ["get", "roads"], roads],
+                "layout": { "line-cap": "round", "line-join": "round" },
+            })
+        };
+        let layers = [
+            line("mm-route-edge", true, serde_json::json!({ "line-color": "#FFFFFF", "line-width": 9 })),
+            line("mm-route-line", true, serde_json::json!({ "line-color": "#D81F26", "line-width": 5.5 })),
+            line(
+                "mm-route-straight",
+                false,
+                serde_json::json!({ "line-color": "#D81F26", "line-width": 4, "line-dasharray": [0.2, 2] }),
+            ),
+        ];
+        self.draw_features(ROUTE, &features, &layers)
+    }
+
+    fn draw_finds(&mut self) -> Result<(), Failure> {
+        let features: Vec<_> = self.finds.iter().copied().map(point_feature).collect();
+        self.draw_features(FINDS, &features, &[dot_layer("mm-finds-dot", FINDS, 7.0, "#12161C")])
+    }
+
+    fn draw_focus(&mut self) -> Result<(), Failure> {
+        let features: Vec<_> = self.focus.map(point_feature).into_iter().collect();
+        let halo = serde_json::json!({
+            "id": "mm-focus-halo", "type": "circle", "source": FOCUS,
+            "paint": { "circle-radius": 22, "circle-color": "#D81F26", "circle-opacity": 0.2 },
+        });
+        self.draw_features(FOCUS, &features, &[halo, dot_layer("mm-focus-dot", FOCUS, 10.0, "#D81F26")])
+    }
+
     /// Draws the saved places over the style, whose own layers they need.
     fn draw_places(&mut self) -> Result<(), Failure> {
-        if !self.style_loaded {
-            return Ok(());
-        }
         let features: Vec<_> = self
             .places
             .iter()
@@ -521,22 +754,49 @@ impl Worker {
                 })
             })
             .collect();
-        let data = serde_json::json!({ "type": "FeatureCollection", "features": features }).to_string();
-        let data = parse_geojson(&data)?;
-        let map = self.recognizer.camera_mut();
-        if map.source(PLACES).is_some() {
-            map.set_geojson_source_data(PLACES, data)?;
-            return Ok(());
-        }
-        map.add_geojson_source(PLACES, data, &GeoJsonSourceOptions::default())?;
-        let circle = serde_json::json!({
-            "id": "mm-places-dot", "type": "circle", "source": PLACES,
+        self.draw_features(PLACES, &features, &[dot_layer("mm-places-dot", PLACES, 8.0, "#F59E0B")])
+    }
+
+    fn draw_location(&mut self) -> Result<(), Failure> {
+        let features = self.location.as_ref().map(location_features).unwrap_or_default();
+        let area = serde_json::json!({
+            "id": "mm-location-area", "type": "fill", "source": LOCATION,
+            "paint": { "fill-color": "#2563EB", "fill-opacity": 0.15 },
+        });
+        let dot = serde_json::json!({
+            "id": "mm-location-dot", "type": "circle", "source": LOCATION,
+            // Without it, every corner of the area gets a dot too.
+            "filter": ["==", ["geometry-type"], "Point"],
             "paint": {
-                "circle-radius": 9, "circle-color": "#E4572E",
+                "circle-radius": 8, "circle-color": "#2563EB",
                 "circle-stroke-width": 3, "circle-stroke-color": "#FFFFFF",
             },
         });
-        map.add_style_layer_json(&circle.to_string(), None)?;
+        self.draw_features(LOCATION, &features, &[area, dot])
+    }
+
+    /// Replaces what a source shows. Its layers come with its first features.
+    fn draw_features(
+        &mut self,
+        source: &str,
+        features: &[serde_json::Value],
+        layers: &[serde_json::Value],
+    ) -> Result<(), Failure> {
+        if !self.style_loaded {
+            // It draws all of them once it is there.
+            return Ok(());
+        }
+        let data = serde_json::json!({ "type": "FeatureCollection", "features": features }).to_string();
+        let data = parse_geojson(&data)?;
+        let map = self.recognizer.camera_mut();
+        if map.source(source).is_some() {
+            map.set_geojson_source_data(source, data)?;
+            return Ok(());
+        }
+        map.add_geojson_source(source, data, &GeoJsonSourceOptions::default())?;
+        for layer in layers {
+            map.add_style_layer_json(&layer.to_string(), None)?;
+        }
         Ok(())
     }
 
@@ -600,6 +860,47 @@ fn progress(id: i64, status: OfflineRegionStatus) -> RegionProgress {
         required: status.required_resource_count,
         required_is_known: status.required_resource_count_is_precise,
         bytes: status.completed_resource_size,
+    }
+}
+
+fn point_feature(at: Coordinate) -> serde_json::Value {
+    serde_json::json!({
+        "type": "Feature", "properties": {},
+        "geometry": { "type": "Point", "coordinates": [at.longitude(), at.latitude()] },
+    })
+}
+
+fn dot_layer(id: &str, source: &str, radius: f64, color: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "type": "circle", "source": source,
+        "paint": {
+            "circle-radius": radius, "circle-color": color,
+            "circle-stroke-width": 3, "circle-stroke-color": "#FFFFFF",
+        },
+    })
+}
+
+/// A dot, and around it the area in which the phone may be.
+fn location_features(location: &Location) -> Vec<serde_json::Value> {
+    const CORNERS: u32 = 48;
+    const METRES_PER_DEGREE: f64 = 111_320.0;
+    let (latitude, longitude) = (location.at.latitude(), location.at.longitude());
+    let radius = location.accuracy.clamp(0.0, 50_000.0) / METRES_PER_DEGREE;
+    // Meridians meet at the poles, where a circle would become endlessly wide.
+    let widening = latitude.to_radians().cos().max(0.01);
+    let mut ring: Vec<_> = (0..CORNERS)
+        .map(|corner| {
+            let (sin, cos) = (std::f64::consts::TAU * f64::from(corner) / f64::from(CORNERS)).sin_cos();
+            [longitude + radius * cos / widening, (latitude + radius * sin).clamp(-90.0, 90.0)]
+        })
+        .collect();
+    ring.push(ring[0]);
+    let feature = |geometry| serde_json::json!({ "type": "Feature", "properties": {}, "geometry": geometry });
+    let dot = feature(serde_json::json!({ "type": "Point", "coordinates": [longitude, latitude] }));
+    if radius > 0.0 {
+        vec![feature(serde_json::json!({ "type": "Polygon", "coordinates": [ring] })), dot]
+    } else {
+        vec![dot]
     }
 }
 

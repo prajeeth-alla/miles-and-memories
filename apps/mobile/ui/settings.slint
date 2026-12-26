@@ -1,6 +1,7 @@
 import { AboutSlint } from "std-widgets.slint";
+import { AccountCard } from "account.slint";
 import { Theme } from "theme.slint";
-import { Button, Caption, Card, Label, Title } from "components.slint";
+import { Button, Caption, Backdrop, Card, Label, Section, Title } from "components.slint";
 
 component Reading inherits VerticalLayout {
     in property <string> name;
@@ -11,6 +12,7 @@ component Reading inherits VerticalLayout {
 
 export component SettingsPage inherits Rectangle {
     in property <length> top-inset;
+    in property <length> bottom-inset;
     // Whether this system lets the app save and open files.
     in property <bool> has-backup-files;
     in property <string> backup-news;
@@ -25,7 +27,7 @@ export component SettingsPage inherits Rectangle {
     callback check-server;
     callback measure;
 
-    background: Theme.paper;
+    Backdrop { width: 100%; height: 100%; }
     Flickable {
         content-width: self.width;
         content-height: page.preferred-height;
@@ -34,10 +36,14 @@ export component SettingsPage inherits Rectangle {
             alignment: start;
             padding: Theme.margin;
             padding-top: root.top-inset + Theme.margin;
+            padding-bottom: root.bottom-inset + Theme.margin;
             spacing: 16px;
-            Title { text: @tr("Settings"); font-size: 1.6rem; }
+            Title { text: @tr("Settings"); font-size: 1.7rem; }
 
-            Title { text: @tr("Changing phones"); }
+            Section { text: @tr("Account"); }
+            AccountCard { }
+
+            Section { text: @tr("Changing phones"); }
             if root.has-backup-files: Card {
                 VerticalLayout {
                     padding: Theme.margin;
@@ -58,17 +64,15 @@ export component SettingsPage inherits Rectangle {
                         font-weight: 600;
                     }
                     Caption { text: @tr("Restoring only adds what is missing here. It never changes or deletes anything."); }
+                    Caption { text: @tr("Android can also keep an encrypted copy in your Google account and bring it to a new phone. That takes Android 9 or later, a screen lock, and backup turned on in the phone's settings."); }
                 }
-            }
-            if root.has-backup-files: Caption {
-                text: @tr("Android can also keep an encrypted copy in your Google account and bring it to a new phone. That takes Android 9 or later, a screen lock, and backup turned on in the phone's settings.");
             }
             if !root.has-backup-files: Caption {
                 text: @tr("Backup files aren't available on this system yet.");
             }
 
             // Phase 0's measurements. They leave the app with Phase 1.
-            Title { text: @tr("Diagnostics"); }
+            Section { text: @tr("Diagnostics"); }
             Card {
                 VerticalLayout {
                     padding: Theme.margin;

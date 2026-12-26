@@ -53,7 +53,13 @@ impl Storage {
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "foreign_keys", true)?;
         connection.busy_timeout(std::time::Duration::from_secs(5))?;
+        // A change is on the disk before it counts as saved, also if the phone
+        // loses power right after.
+        connection.pragma_update(None, "synchronous", "FULL")?;
         migrate(&mut connection)?;
+        // Moves everything into the main file and syncs it. Android restores its
+        // backup without a sync, and until then a loss of power would undo it.
+        connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
         Ok(Self { connection })
     }
 

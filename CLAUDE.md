@@ -7,6 +7,7 @@ A free, offline-first travel companion for Android and iOS, in Rust. `README.md`
 ```sh
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
+export DATABASE_URL=postgres://mm:mm-dev-only@127.0.0.1:5544/mm   # docs/setup.md starts it
 cargo test --workspace                       # one crate while working: -p mm-map-core
 MM_API_URL=http://127.0.0.1:8080 cargo run -p miles-and-memories   # the app on the desktop
 MM_PROFILE=preview scripts/build-android.sh debug x86_64   # for the emulator

@@ -15,7 +15,7 @@ component Frame inherits Rectangle {
     height: Theme.touch;
     border-radius: 14px;
     border-width: root.focused ? 2px : 1px;
-    border-color: root.focused ? Theme.sea : Theme.line;
+    border-color: root.focused ? Theme.ink : Theme.line;
     background: Theme.surface;
 }
 
@@ -144,8 +144,8 @@ export component Chip inherits Rectangle {
     min-width: label.preferred-width + 28px;
     border-radius: 20px;
     border-width: 1px;
-    border-color: root.chosen ? Theme.sea : Theme.line;
-    background: root.chosen ? Theme.sea : Theme.surface;
+    border-color: root.chosen ? Theme.accent : Theme.line;
+    background: root.chosen ? Theme.accent : Theme.surface;
     animate background { duration: Theme.quick; }
     label := Text {
         text: root.text;
@@ -191,7 +191,7 @@ export component FormPage inherits Rectangle {
 
     property <float> shown: 0;
     init => { self.shown = 1; }
-    animate shown { duration: Theme.smooth; easing: ease-out; }
+    animate shown { duration: Theme.smooth; easing: Theme.glide; }
     opacity: root.shown;
 
     header := HorizontalLayout {
@@ -254,7 +254,7 @@ export component FormPage inherits Rectangle {
         spacing: 8px;
         if root.problem != "": Label {
             text: root.problem;
-            color: Theme.sunset;
+            color: Theme.accent;
             font-weight: 600;
             accessible-role: text;
         }

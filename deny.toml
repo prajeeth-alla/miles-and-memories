@@ -25,7 +25,7 @@ allow = [
     "Unicode-3.0",
     "Zlib",
     # Slint: free in mobile and desktop apps that show its attribution, which
-    # the Diagnostics page does.
+    # the Settings page does.
     "LicenseRef-Slint-Royalty-free-2.0",
 ]
 private = { ignore = true }

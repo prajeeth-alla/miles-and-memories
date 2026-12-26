@@ -1,5 +1,8 @@
 use std::net::SocketAddr;
+use std::sync::Arc;
 
+use mm_api::{App, MIGRATIONS, Mailer};
+use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -8,9 +11,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt().with_env_filter(filter).init();
 
     let address: SocketAddr = std::env::var("MM_API_ADDRESS").unwrap_or_else(|_| "127.0.0.1:8080".into()).parse()?;
+    let setting = |name: &str| std::env::var(name).map_err(|_| format!("{name} is missing: see docs/setup.md"));
+    let mailer = Arc::new(
+        Mailer::new(&setting("MM_MAIL")?, std::env::var("MM_MAIL_FROM").ok().as_deref())
+            .map_err(|error| error.to_string())?,
+    );
+    let database = PgPoolOptions::new()
+        .max_connections(10)
+        .acquire_timeout(std::time::Duration::from_secs(5))
+        .connect(&setting("DATABASE_URL")?)
+        .await?;
+    MIGRATIONS.run(&database).await?;
+
     let listener = tokio::net::TcpListener::bind(address).await?;
     tracing::info!(address = %listener.local_addr()?, "listening");
-    axum::serve(listener, mm_api::router())
+    axum::serve(listener, mm_api::router(App { database, mailer }))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })

@@ -1,5 +1,5 @@
-import { Theme } from "theme.slint";
-import { Button, Caption, Card, Label, Title } from "components.slint";
+import { Motion, Theme } from "theme.slint";
+import { Backdrop, Button, Caption, Card, Label, Title } from "components.slint";
 import { Form, Trips } from "models.slint";
 import { Chip, ChipRow, DateField, Field, FormPage } from "forms.slint";
 import { Strings } from "strings.slint";
@@ -9,11 +9,18 @@ export component TripCard inherits Card {
     in property <string> dates;
     in property <string> when;
     in property <bool> quiet;
+    // Cards come in one after the other.
+    in property <int> order;
     callback clicked;
+    property <float> shown: 0;
+    init => { self.shown = 1; }
+    animate shown { delay: Motion.still ? 0ms : min(root.order, 6) * 60ms; duration: Theme.calm; easing: Theme.glide; }
+    opacity: root.shown;
+    transform-scale: touch.pressed ? 0.98 : 0.94 + 0.06 * root.shown;
     accessible-role: button;
     accessible-label: root.name + ", " + root.dates + ", " + root.when;
     accessible-action-default => { root.clicked(); }
-    TouchArea { clicked => { root.clicked(); } }
+    touch := TouchArea { clicked => { root.clicked(); } }
     HorizontalLayout {
         padding: 16px;
         spacing: 14px;
@@ -23,11 +30,11 @@ export component TripCard inherits Card {
                 width: 48px;
                 height: 48px;
                 border-radius: 16px;
-                background: root.quiet ? Theme.sea-soft : Theme.sunset-soft;
+                background: root.quiet ? Theme.tile : Theme.accent-soft;
                 Image {
                     source: @image-url("icons/trips.svg");
                     width: 26px;
-                    colorize: root.quiet ? Theme.sea : Theme.sunset;
+                    colorize: root.quiet ? Theme.ink-soft : Theme.accent;
                 }
             }
         }
@@ -37,14 +44,15 @@ export component TripCard inherits Card {
             spacing: 2px;
             Label { text: root.name; font-weight: 700; }
             Caption { text: root.dates; }
-            Caption { text: root.when; color: root.quiet ? Theme.ink-soft : Theme.sunset; font-weight: 600; }
+            Caption { text: root.when; color: root.quiet ? Theme.ink-soft : Theme.accent; font-weight: 600; }
         }
     }
 }
 
 export component TripsPage inherits Rectangle {
     in property <length> top-inset;
-    background: Theme.paper;
+    in property <length> bottom-inset;
+    Backdrop { width: 100%; height: 100%; }
     Flickable {
         content-width: self.width;
         content-height: page.preferred-height;
@@ -53,8 +61,10 @@ export component TripsPage inherits Rectangle {
             alignment: start;
             padding: Theme.margin;
             padding-top: root.top-inset + Theme.margin;
+            padding-bottom: root.bottom-inset + Theme.margin;
             spacing: 16px;
-            Title { text: @tr("Trips"); font-size: 1.6rem; }
+            Title { text: @tr("Trips"); font-size: 1.7rem; }
+            Caption { text: @tr("Every journey has a story."); }
             if Trips.trips.length == 0: Card {
                 VerticalLayout {
                     padding: Theme.margin;
@@ -63,7 +73,8 @@ export component TripsPage inherits Rectangle {
                     Caption { text: @tr("Plan the days, split the costs and see who owes what. It all works without a connection."); }
                 }
             }
-            for trip in Trips.trips: TripCard {
+            for trip[index] in Trips.trips: TripCard {
+                order: index;
                 name: trip.name;
                 dates: trip.dates;
                 when: trip.when;
