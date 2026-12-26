@@ -1,3 +1,5 @@
+import { Date, Time } from "std-widgets.slint";
+
 export struct PlaceItem {
     id: string,
     name: string,
@@ -14,3 +16,202 @@ export struct RegionItem {
 }
 
 export enum PointerPhase { down, move, up, cancel }
+
+export enum Form { none, trip, activity, expense, member, payment }
+
+// Why a form can't be saved. The words are in strings.slint.
+export enum Problem {
+    none, name, your-name, too-long, dates, currency, amount, times, outside-trip, plans-outside, estimates,
+    nobody, shares, percent, payers, same-person, failed
+}
+
+export enum SplitKind { equal, amounts, percent, ratio }
+
+export struct TripItem {
+    id: string,
+    name: string,
+    dates: string,
+    when: string,
+    description: string,
+    archived: bool,
+    past: bool,
+}
+
+export struct ActivityItem {
+    id: string,
+    title: string,
+    time: string,
+    detail: string,
+    notes: string,
+    warning: string,
+    on-map: bool,
+    first: bool,
+    last: bool,
+}
+
+export struct DayItem {
+    title: string,
+    day: Date,
+    activities: [ActivityItem],
+}
+
+export struct ExpenseItem {
+    id: string,
+    title: string,
+    detail: string,
+    amount: string,
+}
+
+export struct BudgetItem {
+    name: string,
+    amount: string,
+    part: float,
+}
+
+export struct MemberItem {
+    id: string,
+    name: string,
+    role: string,
+    left: bool,
+    owner: bool,
+}
+
+export struct BalanceItem {
+    name: string,
+    text: string,
+    amount: string,
+    owes: bool,
+}
+
+export struct TransferItem {
+    from: string,
+    to: string,
+    names: string,
+    currency: string,
+    amount: string,
+    plain: string,
+}
+
+export struct PaymentItem {
+    id: string,
+    names: string,
+    detail: string,
+    amount: string,
+}
+
+export struct TripForm {
+    id: string,
+    // The trip whose plan the new one takes over.
+    copy-of: string,
+    name: string,
+    description: string,
+    start: Date,
+    end: Date,
+    currency: string,
+    budget: string,
+    your-name: string,
+}
+
+export struct ActivityForm {
+    id: string,
+    title: string,
+    notes: string,
+    day: Date,
+    starts: bool,
+    start: Time,
+    ends: bool,
+    end: Time,
+    travel: string,
+    cost: string,
+    place: string,
+}
+
+export struct ExpenseForm {
+    id: string,
+    title: string,
+    category: int,
+    day: Date,
+    currency: string,
+    price: string,
+    tax: string,
+    tip: string,
+    split: SplitKind,
+}
+
+// A member in the expense's form. Texts are what was typed.
+export struct PersonRow {
+    id: string,
+    name: string,
+    takes-part: bool,
+    part: string,
+    pays: bool,
+    paid: string,
+}
+
+export struct PaymentForm {
+    from: int,
+    to: int,
+    currency: string,
+    amount: string,
+    day: Date,
+}
+
+// What the trips' pages show and ask for. Rust fills it and answers.
+export global Trips {
+    in property <[TripItem]> trips;
+
+    in property <bool> open;
+    in property <TripItem> trip;
+    in property <[DayItem]> days;
+    in property <[ExpenseItem]> expenses;
+    in property <[BudgetItem]> budget;
+    in property <string> planned;
+    in property <[MemberItem]> members;
+    in property <[string]> member-names;
+    in property <[BalanceItem]> balances;
+    in property <[TransferItem]> transfers;
+    in property <[PaymentItem]> payments;
+    in property <[string]> history;
+
+    in-out property <Form> form;
+    in-out property <Problem> problem;
+    in-out property <TripForm> trip-form;
+    in-out property <ActivityForm> activity-form;
+    in-out property <ExpenseForm> expense-form;
+    in-out property <[PersonRow]> people;
+    in-out property <int> payers;
+    in-out property <PaymentForm> payment-form;
+    in-out property <string> member-name;
+    in-out property <string> member-id;
+
+    callback show(string);
+    callback close;
+    callback new-trip;
+    callback edit-trip;
+    callback copy-trip;
+    callback archive-trip(bool);
+    callback delete-trip;
+    callback save-trip;
+    // The first day of the form was another one before.
+    callback start-moved(Date);
+
+    callback new-activity(Date);
+    callback edit-activity(string);
+    callback save-activity;
+    callback delete-activity(string);
+    callback move-activity(string, int);
+    callback show-activity(string);
+
+    callback new-expense;
+    callback edit-expense(string);
+    callback save-expense;
+    callback delete-expense(string);
+
+    callback save-member;
+    callback remove-member(string);
+    callback return-member(string);
+
+    callback new-payment(string, string, string, string);
+    callback save-payment;
+    callback delete-payment(string);
+}

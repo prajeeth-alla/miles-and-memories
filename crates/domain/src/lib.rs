@@ -4,9 +4,17 @@
 //! rest of the product can be replaced around it.
 
 mod geo;
+mod id;
+mod money;
 mod place;
 mod service;
+mod spending;
+mod trip;
 
 pub use geo::{BoundingBox, Coordinate, GeoError};
-pub use place::{PlaceError, PlaceId, SavedPlace};
+pub use id::{ActivityId, ExpenseId, MemberId, PaymentId, PlaceId, TripId};
+pub use money::{Currency, MoneyError};
+pub use place::{PlaceError, SavedPlace};
 pub use service::ServiceStatus;
+pub use spending::{Category, Expense, ExpenseError, Payment, ledger, spent};
+pub use trip::{Activity, Conflict, Member, Phase, Role, Trip, TripError, conflicts, name};

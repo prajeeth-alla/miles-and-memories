@@ -1,6 +1,6 @@
 # Phase 0 results
 
-**Phase 0 is not finished.** The proof of concept works in an Android emulator. Still open: GitHub, a physical Android phone, and iOS.
+**Phase 0 is finished, with some measurements still open.** The proof of concept works in an Android emulator and, as its owner reports, on an Android phone. GitHub builds it for Android and iOS. Still open: frame rates and battery on a phone, and any physical iPhone.
 
 State of 2026-12-25. Emulator: Android 15, x86_64, 1080 × 2400, **drawing in software**.
 
@@ -11,7 +11,7 @@ State of 2026-12-25. Emulator: Android 15, x86_64, 1080 × 2400, **drawing in so
 | Start, navigation, polished screen, animation | **Works** | [Home](screenshots/home.png), [Diagnostics](screenshots/diagnostics.png) |
 | Online map, dragging, long press | **Works** | |
 | Zoom buttons, offline switch | **Works** | |
-| Pinch and rotate | Written, not tested | The emulator gives one finger; needs a phone |
+| Pinch and rotate | Written, not confirmed | The emulator gives one finger. The app was reported to work on a phone, without a word on this |
 | Offline download | **Works** | 322 files, 13.0 MB, within 12 s: [the sheet](screenshots/offline-sheet.png) |
 | Offline drawing | **Works** | Airplane mode, new process: [the map](screenshots/offline-airplane-mode.png) |
 | Pause, resume and delete a download | **Works** | A larger area resumed to its end: 455 files, 37.0 MB, where the app had said roughly 26 |
@@ -21,9 +21,9 @@ State of 2026-12-25. Emulator: Android 15, x86_64, 1080 × 2400, **drawing in so
 | Background, resume, rotation | **Works** | Same process, same place on the map, no CPU use in the background |
 | Release signing | **Works**, with a throwaway key | The real key is yours to make: [release.md](../release.md) |
 | Server image | **Works** | Built, and answered `/v1/status` |
-| CI on GitHub | **Not run** | Workflows written and linted; there is no repository yet |
-| APK from GitHub on a physical phone | **Not done** | |
-| iOS | **Not built** | Project and workflow written; needs a Mac runner |
+| CI on GitHub | Passed | CI, security audit, Android debug and release, iOS. The backend workflow waits for a change to the backend |
+| Debug APK on a physical phone | Reported to work | By the owner, on 25 December 2026, without measurements |
+| iOS | Builds and starts in the simulator | On GitHub, unsigned, 11.0 MB zipped. No iPhone has run it: that takes an Apple Developer account |
 
 Automated tests: 19, all pass. One downloads an area, stops the server, and checks the pixels that a new engine draws.
 

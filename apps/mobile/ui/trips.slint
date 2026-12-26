@@ -1,0 +1,115 @@
+import { Theme } from "theme.slint";
+import { Button, Caption, Card, Label, Title } from "components.slint";
+import { Form, Trips } from "models.slint";
+import { Chip, ChipRow, DateField, Field, FormPage } from "forms.slint";
+import { Strings } from "strings.slint";
+
+export component TripCard inherits Card {
+    in property <string> name;
+    in property <string> dates;
+    in property <string> when;
+    in property <bool> quiet;
+    callback clicked;
+    accessible-role: button;
+    accessible-label: root.name + ", " + root.dates + ", " + root.when;
+    accessible-action-default => { root.clicked(); }
+    TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding: 16px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 48px;
+                height: 48px;
+                border-radius: 16px;
+                background: root.quiet ? Theme.sea-soft : Theme.sunset-soft;
+                Image {
+                    source: @image-url("icons/trips.svg");
+                    width: 26px;
+                    colorize: root.quiet ? Theme.sea : Theme.sunset;
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Label { text: root.name; font-weight: 700; }
+            Caption { text: root.dates; }
+            Caption { text: root.when; color: root.quiet ? Theme.ink-soft : Theme.sunset; font-weight: 600; }
+        }
+    }
+}
+
+export component TripsPage inherits Rectangle {
+    in property <length> top-inset;
+    background: Theme.paper;
+    Flickable {
+        content-width: self.width;
+        content-height: page.preferred-height;
+        page := VerticalLayout {
+            width: parent.width;
+            alignment: start;
+            padding: Theme.margin;
+            padding-top: root.top-inset + Theme.margin;
+            spacing: 16px;
+            Title { text: @tr("Trips"); font-size: 1.6rem; }
+            if Trips.trips.length == 0: Card {
+                VerticalLayout {
+                    padding: Theme.margin;
+                    spacing: Theme.gap;
+                    Label { text: @tr("Where to next?"); font-weight: 600; }
+                    Caption { text: @tr("Plan the days, split the costs and see who owes what. It all works without a connection."); }
+                }
+            }
+            for trip in Trips.trips: TripCard {
+                name: trip.name;
+                dates: trip.dates;
+                when: trip.when;
+                quiet: trip.past || trip.archived;
+                clicked => { Trips.show(trip.id); }
+            }
+            Button {
+                text: @tr("Plan a trip");
+                icon: @image-url("icons/plus.svg");
+                clicked => { Trips.new-trip(); }
+            }
+        }
+    }
+}
+
+export component TripFormPage inherits FormPage {
+    title: Trips.trip-form.id != "" ? @tr("Edit the trip") : Trips.trip-form.copy-of != "" ? @tr("Copy the trip") : @tr("Plan a trip");
+    problem: Strings.problem(Trips.problem);
+    cancelled => { Trips.form = Form.none; }
+    saved => { Trips.save-trip(); }
+
+    Field { label: @tr("Name"); hint: @tr("Weekend in Goa"); text <=> Trips.trip-form.name; }
+    HorizontalLayout {
+        spacing: Theme.gap;
+        DateField {
+            label: @tr("First day");
+            value <=> Trips.trip-form.start;
+            picked(before) => { Trips.start-moved(before); }
+        }
+        DateField { label: @tr("Last day"); value <=> Trips.trip-form.end; }
+    }
+    HorizontalLayout {
+        spacing: Theme.gap;
+        Field { label: @tr("Currency"); hint: "INR"; text <=> Trips.trip-form.currency; }
+        Field { label: @tr("Budget (optional)"); input-type: InputType.decimal; text <=> Trips.trip-form.budget; }
+    }
+    ChipRow {
+        for code in ["INR", "USD", "EUR", "GBP", "AED", "THB", "JPY", "AUD"]: Chip {
+            text: code;
+            chosen: Trips.trip-form.currency == code;
+            clicked => { Trips.trip-form.currency = code; }
+        }
+    }
+    Field { label: @tr("Notes (optional)"); text <=> Trips.trip-form.description; }
+    if Trips.trip-form.id == "" && Trips.trip-form.copy-of == "": Field {
+        label: @tr("Your name, as the others see it");
+        text <=> Trips.trip-form.your-name;
+    }
+}

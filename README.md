@@ -2,7 +2,7 @@
 
 *Every journey has a story.* A free, offline-first travel companion for Android and iOS, written in Rust.
 
-**Status: Phase 0, a proof of concept.** It shows a map, downloads areas for offline use, saves places on the device and talks to a small server. Trips, expenses, journals and accounts don't exist yet. What works, what was measured and what is still open: [docs/phase-0/results.md](docs/phase-0/results.md).
+**Status: in development.** What works, all of it on the device and offline: a map with areas to download, saved places, and trips with a day-by-day plan, budget, shared expenses, balances and payments. Accounts, invitations, sync, documents and journals don't exist yet: [docs/progress.md](docs/progress.md).
 
 ## Try it
 
@@ -20,13 +20,15 @@ What you need first is in [docs/setup.md](docs/setup.md).
 |---|---|
 | `apps/mobile` | The app: Slint pages in `ui`, their controller in `src`, the Android and iOS projects in `platform` |
 | `backend/api` | The server |
-| `crates/domain` | Places, coordinates and the server's messages. No I/O |
+| `crates/domain` | Places, trips, plans, money, expenses and their rules. No I/O |
+| `crates/expense-engine` | Splits expenses and settles debts, in whole minor units. No I/O |
 | `crates/map-core` | The map: rendering, gestures, offline areas |
 | `crates/offline-storage` | The device's SQLite database and its migrations |
 | `crates/api-client` | The app's side of the server's API |
 
 ## Documents
 
+- Progress by phase: [docs/progress.md](docs/progress.md)
 - Phase 0: [framework](docs/phase-0/framework.md) · [maps](docs/phase-0/maps.md) · [architecture](docs/phase-0/architecture.md) · [dependencies and binary size](docs/phase-0/binary-size.md) · [plan and acceptance](docs/phase-0/plan.md) · [costs](docs/phase-0/costs.md) · [results](docs/phase-0/results.md)
 - Decisions: [UI framework](docs/adr/0001-ui-framework.md) · [map engine](docs/adr/0002-map-engine.md) · [SQLite](docs/adr/0003-sqlite.md) · [map embedding](docs/adr/0004-map-embedding.md)
 - Work: [setup, build and test](docs/setup.md) · [release and signing](docs/release.md) · [server API](docs/api.md)

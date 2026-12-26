@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 mm-domain.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 
 # An app links one sqlite3, so this version and its features follow mln-rs

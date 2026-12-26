@@ -1,5 +1,7 @@
 // Every text that Rust shows. Slint translates @tr() in .slint files only, so
 // Rust asks here instead of writing words of its own.
+import { Problem } from "models.slint";
+
 export global Strings {
     public pure function region-name(number: int) -> string { @tr("Map area {}", number) }
     public pure function region-ready(megabytes: string) -> string { @tr("Ready offline, {} MB", megabytes) }
@@ -18,4 +20,105 @@ export global Strings {
     public pure function no-measurement() -> string { @tr("Open the map to measure") }
     public pure function no-server() -> string { @tr("This build has no server address") }
     public pure function checking() -> string { @tr("Checking…") }
+
+    // MARK: Days and times
+
+    out property <[string]> months: [
+        @tr("short month" => "Jan"), @tr("short month" => "Feb"), @tr("short month" => "Mar"),
+        @tr("short month" => "Apr"), @tr("short month" => "May"), @tr("short month" => "Jun"),
+        @tr("short month" => "Jul"), @tr("short month" => "Aug"), @tr("short month" => "Sep"),
+        @tr("short month" => "Oct"), @tr("short month" => "Nov"), @tr("short month" => "Dec"),
+    ];
+    // From Monday.
+    out property <[string]> weekdays: [
+        @tr("Monday"), @tr("Tuesday"), @tr("Wednesday"), @tr("Thursday"), @tr("Friday"), @tr("Saturday"), @tr("Sunday"),
+    ];
+    out property <[string]> weekday-letters: [
+        @tr("Monday, short" => "Mo"), @tr("Tuesday, short" => "Tu"), @tr("Wednesday, short" => "We"),
+        @tr("Thursday, short" => "Th"), @tr("Friday, short" => "Fr"), @tr("Saturday, short" => "Sa"),
+        @tr("Sunday, short" => "Su"),
+    ];
+    public pure function date(day: int, month: int, year: int) -> string {
+        @tr("day month year" => "{0} {1} {2}", day, root.months[month - 1], year)
+    }
+    public pure function short-date(day: int, month: int) -> string {
+        @tr("day month" => "{0} {1}", day, root.months[month - 1])
+    }
+    public pure function day-title(number: int, weekday: int, date: string) -> string {
+        @tr("Day {0} · {1}, {2}", number, root.weekdays[weekday], date)
+    }
+    public pure function range(start: string, end: string) -> string { @tr("from – to" => "{0} – {1}", start, end) }
+    public pure function time(hour: int, minute: int) -> string {
+        (hour < 10 ? "0" : "") + hour + ":" + (minute < 10 ? "0" : "") + minute
+    }
+
+    // MARK: Trips
+
+    public pure function starts-in(days: int) -> string { @tr("Starts tomorrow" | "Starts in {n} days" % days) }
+    public pure function day-of(day: int, days: int) -> string { @tr("Day {0} of {1}", day, days) }
+    public pure function trip-over() -> string { @tr("Past") }
+    public pure function trip-archived() -> string { @tr("Archived") }
+    public pure function copy-name(name: string) -> string { @tr("{} (copy)", name) }
+    public pure function overlaps(other: string) -> string { @tr("Starts before “{}” has ended", other) }
+    public pure function too-far(other: string, minutes: int) -> string {
+        @tr("{n} minute short to get here from “{0}”" | "{n} minutes short to get here from “{0}”" % minutes, other)
+    }
+    public pure function travel(minutes: int) -> string { @tr("{n} min on the way" | "{n} min on the way" % minutes) }
+    public pure function estimated(amount: string) -> string { @tr("about {}", amount) }
+    public pure function planned(amount: string) -> string { @tr("Estimated for the plan: {}", amount) }
+
+    // MARK: Expenses
+
+    // In the order of the domain's categories.
+    out property <[string]> categories: [
+        @tr("Stay"), @tr("Transport"), @tr("Food"), @tr("Shopping"), @tr("Activities"), @tr("Tickets"), @tr("Fuel"),
+        @tr("Other"),
+    ];
+    public pure function paid-by(category: string, name: string, date: string) -> string {
+        @tr("{0} · {1} paid · {2}", category, name, date)
+    }
+    public pure function paid-by-several(category: string, count: int, date: string) -> string {
+        @tr("{0} · {n} person paid · {1}" | "{0} · {n} people paid · {1}" % count, category, date)
+    }
+    public pure function personal(category: string, name: string, date: string) -> string {
+        @tr("{0} · only {1} · {2}", category, name, date)
+    }
+    public pure function total() -> string { @tr("Total spent") }
+    public pure function total-of-budget(budget: string) -> string { @tr("Spent of {}", budget) }
+    public pure function gets-back() -> string { @tr("gets back") }
+    public pure function owes() -> string { @tr("owes") }
+    public pure function pays(from: string, to: string) -> string { @tr("{0} pays {1}", from, to) }
+    public pure function paid(from: string, to: string) -> string { @tr("{0} paid {1}", from, to) }
+    // 0 created, 1 edited, 2 deleted.
+    public pure function change(kind: int, title: string, amount: string, date: string) -> string {
+        kind == 0 ? @tr("{2}: added “{0}”, {1}", title, amount, date)
+        : kind == 1 ? @tr("{2}: changed “{0}”, now {1}", title, amount, date)
+        : @tr("{2}: deleted “{0}”, {1}", title, amount, date)
+    }
+
+    // In the order of the domain's roles.
+    out property <[string]> roles: [
+        @tr("Organizer"), @tr("Administrator"), @tr("Editor"), @tr("Participant"), @tr("Guest"),
+    ];
+    public pure function left-the-trip() -> string { @tr("Left the trip. Their share of earlier expenses stays.") }
+
+    public pure function problem(problem: Problem) -> string {
+        problem == Problem.name ? @tr("Please enter a name.")
+        : problem == Problem.your-name ? @tr("Please enter your own name too.")
+        : problem == Problem.too-long ? @tr("This text is too long.")
+        : problem == Problem.dates ? @tr("A trip ends on or after its first day, and lasts a year at most.")
+        : problem == Problem.currency ? @tr("Enter a currency as three letters, such as INR or EUR.")
+        : problem == Problem.amount ? @tr("Check the amounts: digits only, and more than zero.")
+        : problem == Problem.times ? @tr("The end has to be later than the start.")
+        : problem == Problem.outside-trip ? @tr("This day is not part of the trip.")
+        : problem == Problem.plans-outside ? @tr("Some plans are on days that these dates leave out. Move or delete them first.")
+        : problem == Problem.estimates ? @tr("The plan has costs in the old currency. Remove them before you change it.")
+        : problem == Problem.nobody ? @tr("Choose who takes part.")
+        : problem == Problem.shares ? @tr("The shares don't add up to the price.")
+        : problem == Problem.percent ? @tr("The percentages don't add up to 100.")
+        : problem == Problem.payers ? @tr("What the payers paid doesn't add up to the total.")
+        : problem == Problem.same-person ? @tr("Choose two different people.")
+        : problem == Problem.failed ? @tr("This couldn't be saved. Nothing was changed.")
+        : ""
+    }
 }

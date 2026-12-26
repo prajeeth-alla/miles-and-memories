@@ -1,6 +1,7 @@
 import { Theme } from "theme.slint";
 import { Button, Caption, Card, IconButton, Label, Title } from "components.slint";
-import { PlaceItem, RegionItem } from "models.slint";
+import { PlaceItem, RegionItem, Trips } from "models.slint";
+import { TripCard } from "trips.slint";
 
 component Hero inherits Rectangle {
     in property <length> top-inset;
@@ -79,6 +80,22 @@ export component HomePage inherits Rectangle {
             VerticalLayout {
                 padding: Theme.margin;
                 spacing: 16px;
+
+                Title { text: @tr("Your trips"); }
+                for trip in Trips.trips: VerticalLayout {
+                    if !trip.past && !trip.archived: TripCard {
+                        name: trip.name;
+                        dates: trip.dates;
+                        when: trip.when;
+                        clicked => { Trips.show(trip.id); }
+                    }
+                }
+                Button {
+                    quiet: true;
+                    text: @tr("Plan a trip");
+                    icon: @image-url("icons/plus.svg");
+                    clicked => { Trips.new-trip(); }
+                }
 
                 Title { text: @tr("Saved places"); }
                 if root.places.length == 0: Card {

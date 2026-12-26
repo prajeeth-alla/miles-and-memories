@@ -5,16 +5,23 @@ use std::path::Path;
 use mm_domain::{Coordinate, SavedPlace};
 use rusqlite::{Connection, params};
 
+mod trips;
+
+pub use trips::{ExpenseChange, HistoryEntry};
+
 /// Applied in order, each in a transaction with its `user_version`. Never edit
 /// a released entry: add another.
-const MIGRATIONS: &[&str] = &["CREATE TABLE saved_places (
+const MIGRATIONS: &[&str] = &[
+    "CREATE TABLE saved_places (
         id            TEXT PRIMARY KEY NOT NULL,
         name          TEXT NOT NULL CHECK (length(name) > 0),
         latitude      REAL NOT NULL CHECK (latitude BETWEEN -90 AND 90),
         longitude     REAL NOT NULL CHECK (longitude >= -180 AND longitude < 180),
         created_at_ms INTEGER NOT NULL
     ) STRICT;
-    CREATE INDEX saved_places_by_creation ON saved_places (created_at_ms DESC, id DESC);"];
+    CREATE INDEX saved_places_by_creation ON saved_places (created_at_ms DESC, id DESC);",
+    include_str!("migrations/2-trips.sql"),
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
@@ -22,7 +29,7 @@ pub enum StorageError {
     Sqlite(#[from] rusqlite::Error),
     #[error("this database is from a newer version of the app (schema {found}, this app knows {known})")]
     NewerSchema { found: u32, known: u32 },
-    #[error("the local database holds an invalid place: {0}")]
+    #[error("the local database holds something invalid: {0}")]
     Corrupt(String),
 }
 

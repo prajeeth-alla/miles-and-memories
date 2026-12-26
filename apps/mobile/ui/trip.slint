@@ -1,0 +1,466 @@
+import { Theme } from "theme.slint";
+import { Button, Caption, Card, IconButton, Label, ProgressBar, Sheet, Title } from "components.slint";
+import { Form, PlaceItem, SplitKind, Trips } from "models.slint";
+import { Chip, ChipRow, DateField, Field, FormPage, TimeField } from "forms.slint";
+import { Strings } from "strings.slint";
+
+enum Tab { plan, expenses, balances, people }
+
+component PlanTab inherits VerticalLayout {
+    spacing: 16px;
+    if Trips.trip.description != "": Caption { text: Trips.trip.description; }
+    if Trips.planned != "": Label { text: Trips.planned; font-weight: 600; }
+    for day in Trips.days: Card {
+        VerticalLayout {
+            padding: 16px;
+            padding-right: 8px;
+            spacing: 10px;
+            HorizontalLayout {
+                Label { text: day.title; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                IconButton {
+                    icon: @image-url("icons/plus.svg");
+                    label: @tr("Add to {}", day.title);
+                    clicked => { Trips.new-activity(day.day); }
+                }
+            }
+            for activity in day.activities: HorizontalLayout {
+                spacing: 6px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    accessible-role: button;
+                    accessible-label: activity.time + " " + activity.title + ". " + activity.warning;
+                    accessible-action-default => { Trips.edit-activity(activity.id); }
+                    TouchArea { clicked => { Trips.edit-activity(activity.id); } }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 1px;
+                        if activity.time != "": Caption { text: activity.time; color: Theme.sea; font-weight: 700; }
+                        Label { text: activity.title; font-weight: 600; }
+                        if activity.detail != "": Caption { text: activity.detail; }
+                        if activity.notes != "": Caption { text: activity.notes; }
+                        if activity.warning != "": Caption { text: activity.warning; color: Theme.sunset; font-weight: 600; }
+                    }
+                }
+                if activity.on-map: IconButton {
+                    icon: @image-url("icons/pin.svg");
+                    label: @tr("Show {} on the map", activity.title);
+                    clicked => { Trips.show-activity(activity.id); }
+                }
+                if !activity.first: IconButton {
+                    icon: @image-url("icons/up.svg");
+                    label: @tr("Move {} up", activity.title);
+                    clicked => { Trips.move-activity(activity.id, -1); }
+                }
+                if !activity.last: IconButton {
+                    icon: @image-url("icons/down.svg");
+                    label: @tr("Move {} down", activity.title);
+                    clicked => { Trips.move-activity(activity.id, 1); }
+                }
+            }
+        }
+    }
+}
+
+component ExpensesTab inherits VerticalLayout {
+    in-out property <bool> history;
+    spacing: 16px;
+    if Trips.budget.length > 0: Card {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            for line in Trips.budget: VerticalLayout {
+                spacing: 4px;
+                HorizontalLayout {
+                    Label { text: line.name; horizontal-stretch: 1; }
+                    Label { text: line.amount; font-weight: 700; horizontal-alignment: right; wrap: no-wrap; }
+                }
+                ProgressBar { progress: line.part; label: line.name; }
+            }
+        }
+    }
+    if Trips.expenses.length == 0: Card {
+        VerticalLayout {
+            padding: Theme.margin;
+            spacing: 4px;
+            Label { text: @tr("Nothing spent yet"); font-weight: 600; }
+            Caption { text: @tr("Add what someone paid, and choose who shares it."); }
+        }
+    }
+    for expense in Trips.expenses: Card {
+        accessible-role: button;
+        accessible-label: expense.title + ", " + expense.amount + ", " + expense.detail;
+        accessible-action-default => { Trips.edit-expense(expense.id); }
+        TouchArea { clicked => { Trips.edit-expense(expense.id); } }
+        HorizontalLayout {
+            padding: 16px;
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                Label { text: expense.title; font-weight: 600; }
+                Caption { text: expense.detail; }
+            }
+            Label { text: expense.amount; font-weight: 700; vertical-alignment: center; wrap: no-wrap; }
+        }
+    }
+    Button { text: @tr("Add an expense"); icon: @image-url("icons/plus.svg"); clicked => { Trips.new-expense(); } }
+    if Trips.history.length > 0: Button {
+        quiet: true;
+        text: root.history ? @tr("Hide the history") : @tr("Show the history");
+        clicked => { root.history = !root.history; }
+    }
+    if root.history: Card {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 8px;
+            for line in Trips.history: Caption { text: line; }
+        }
+    }
+}
+
+component BalancesTab inherits VerticalLayout {
+    spacing: 16px;
+    if Trips.balances.length == 0: Card {
+        VerticalLayout {
+            padding: Theme.margin;
+            Label { text: @tr("Everyone is even."); font-weight: 600; }
+        }
+    }
+    if Trips.balances.length > 0: Card {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            for balance in Trips.balances: HorizontalLayout {
+                spacing: 8px;
+                Label { text: balance.name; font-weight: 600; horizontal-stretch: 1; }
+                Caption { text: balance.text; vertical-alignment: center; }
+                Label { text: balance.amount; font-weight: 700; wrap: no-wrap; color: balance.owes ? Theme.sunset : Theme.sea; }
+            }
+        }
+    }
+    if Trips.transfers.length > 0: Title { text: @tr("To settle up"); }
+    for transfer in Trips.transfers: Card {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            HorizontalLayout {
+                Label { text: transfer.names; font-weight: 600; horizontal-stretch: 1; }
+                Label { text: transfer.amount; font-weight: 700; wrap: no-wrap; }
+            }
+            Button {
+                quiet: true;
+                text: @tr("Record a payment");
+                clicked => { Trips.new-payment(transfer.from, transfer.to, transfer.currency, transfer.plain); }
+            }
+        }
+    }
+    if Trips.payments.length > 0: Title { text: @tr("Payments"); }
+    for payment in Trips.payments: Card {
+        HorizontalLayout {
+            padding: 16px;
+            padding-right: 8px;
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                Label { text: payment.names; font-weight: 600; }
+                Caption { text: payment.detail; }
+            }
+            Label { text: payment.amount; font-weight: 700; vertical-alignment: center; wrap: no-wrap; }
+            IconButton {
+                icon: @image-url("icons/trash.svg");
+                label: @tr("Delete the payment: {}", payment.names);
+                clicked => { Trips.delete-payment(payment.id); }
+            }
+        }
+    }
+}
+
+component PeopleTab inherits VerticalLayout {
+    spacing: 16px;
+    for member in Trips.members: Card {
+        background: member.left ? Theme.paper : Theme.surface;
+        HorizontalLayout {
+            padding: 16px;
+            padding-right: 8px;
+            spacing: 4px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Label { text: member.name; font-weight: 600; }
+                Caption { text: member.role; }
+            }
+            IconButton {
+                icon: @image-url("icons/edit.svg");
+                label: @tr("Rename {}", member.name);
+                clicked => {
+                    Trips.member-id = member.id;
+                    Trips.member-name = member.name;
+                    Trips.form = Form.member;
+                }
+            }
+            if member.left: IconButton {
+                icon: @image-url("icons/plus.svg");
+                label: @tr("Bring {} back", member.name);
+                clicked => { Trips.return-member(member.id); }
+            }
+            if !member.owner && !member.left: IconButton {
+                icon: @image-url("icons/trash.svg");
+                label: @tr("Remove {}", member.name);
+                clicked => { Trips.remove-member(member.id); }
+            }
+        }
+    }
+    Button {
+        text: @tr("Add a person");
+        icon: @image-url("icons/plus.svg");
+        clicked => {
+            Trips.member-id = "";
+            Trips.member-name = "";
+            Trips.form = Form.member;
+        }
+    }
+    Caption { text: @tr("People you add here are names on this phone. They don't need an account."); }
+}
+
+export component TripPage inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    in-out property <bool> deleting;
+    property <Tab> tab;
+    property <string> id: Trips.trip.id;
+    changed id => { self.tab = Tab.plan; }
+
+    background: Theme.paper;
+    TouchArea { }
+
+    header := VerticalLayout {
+        x: 0;
+        y: root.top-inset;
+        width: 100%;
+        height: self.preferred-height;
+        padding: 6px;
+        HorizontalLayout {
+            IconButton { icon: @image-url("icons/back.svg"); label: @tr("Back to the trips"); clicked => { Trips.close(); } }
+            Rectangle { horizontal-stretch: 1; }
+            IconButton { icon: @image-url("icons/edit.svg"); label: @tr("Edit the trip"); clicked => { Trips.edit-trip(); } }
+            IconButton { icon: @image-url("icons/copy.svg"); label: @tr("Copy the trip"); clicked => { Trips.copy-trip(); } }
+            IconButton {
+                icon: @image-url("icons/archive.svg");
+                label: Trips.trip.archived ? @tr("Take out of the archive") : @tr("Archive the trip");
+                highlighted: Trips.trip.archived;
+                clicked => { Trips.archive-trip(!Trips.trip.archived); }
+            }
+            IconButton { icon: @image-url("icons/trash.svg"); label: @tr("Delete the trip"); clicked => { root.deleting = true; } }
+        }
+        VerticalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-bottom: 8px;
+            Title { text: Trips.trip.name; font-size: 1.5rem; }
+            Caption { text: Trips.trip.dates + " · " + Trips.trip.when; }
+        }
+        ChipRow {
+            Rectangle { width: 6px; }
+            Chip { text: @tr("Plan"); chosen: root.tab == Tab.plan; clicked => { root.tab = Tab.plan; } }
+            Chip { text: @tr("Expenses"); chosen: root.tab == Tab.expenses; clicked => { root.tab = Tab.expenses; } }
+            Chip { text: @tr("Balances"); chosen: root.tab == Tab.balances; clicked => { root.tab = Tab.balances; } }
+            Chip { text: @tr("People"); chosen: root.tab == Tab.people; clicked => { root.tab = Tab.people; } }
+        }
+    }
+
+    scroll := Flickable {
+        x: 0;
+        y: header.y + header.height;
+        width: 100%;
+        height: root.height - self.y;
+        content-width: self.width;
+        content-height: content.preferred-height;
+        property <Tab> tab: root.tab;
+        changed tab => { self.content-y = 0; }
+        content := VerticalLayout {
+            width: parent.width;
+            alignment: start;
+            padding: Theme.margin;
+            padding-top: 8px;
+            if root.tab == Tab.plan: PlanTab { }
+            if root.tab == Tab.expenses: ExpensesTab { }
+            if root.tab == Tab.balances: BalancesTab { }
+            if root.tab == Tab.people: PeopleTab { }
+        }
+    }
+
+    Sheet {
+        width: 100%;
+        height: 100%;
+        open: root.deleting;
+        bottom-inset: root.bottom-inset + Theme.margin;
+        dismissed => { root.deleting = false; }
+        Title { text: @tr("Delete “{}”?", Trips.trip.name); }
+        Label { text: @tr("Its plan, expenses, payments and people go with it. This can't be undone."); }
+        Button { text: @tr("Delete the trip"); clicked => { root.deleting = false; Trips.delete-trip(); } }
+        Button { quiet: true; text: @tr("Keep it"); clicked => { root.deleting = false; } }
+    }
+}
+
+export component ActivityFormPage inherits FormPage {
+    in property <[PlaceItem]> places;
+    title: Trips.activity-form.id != "" ? @tr("Edit the plan") : @tr("Add to the plan");
+    problem: Strings.problem(Trips.problem);
+    cancelled => { Trips.form = Form.none; }
+    saved => { Trips.save-activity(); }
+
+    Field { label: @tr("What"); hint: @tr("Visit the fort"); text <=> Trips.activity-form.title; }
+    DateField { label: @tr("Day"); value <=> Trips.activity-form.day; }
+    HorizontalLayout {
+        spacing: Theme.gap;
+        TimeField { label: @tr("From"); set <=> Trips.activity-form.starts; value <=> Trips.activity-form.start; }
+        TimeField { label: @tr("Until"); set <=> Trips.activity-form.ends; value <=> Trips.activity-form.end; }
+    }
+    HorizontalLayout {
+        spacing: Theme.gap;
+        Field { label: @tr("Minutes to get there"); input-type: InputType.number; text <=> Trips.activity-form.travel; }
+        Field { label: @tr("Estimated cost"); input-type: InputType.decimal; text <=> Trips.activity-form.cost; }
+    }
+    if root.places.length > 0: VerticalLayout {
+        spacing: 4px;
+        Caption { text: @tr("Place, from those you saved"); }
+        ChipRow {
+            for place in root.places: Chip {
+                text: place.name;
+                chosen: Trips.activity-form.place == place.position;
+                clicked => { Trips.activity-form.place = self.chosen ? "" : place.position; }
+            }
+        }
+    }
+    Field { label: @tr("Notes"); text <=> Trips.activity-form.notes; }
+    if Trips.activity-form.id != "": Button {
+        quiet: true;
+        text: @tr("Delete from the plan");
+        icon: @image-url("icons/trash.svg");
+        clicked => { Trips.delete-activity(Trips.activity-form.id); }
+    }
+}
+
+export component ExpenseFormPage inherits FormPage {
+    title: Trips.expense-form.id != "" ? @tr("Edit the expense") : @tr("Add an expense");
+    problem: Strings.problem(Trips.problem);
+    cancelled => { Trips.form = Form.none; }
+    saved => { Trips.save-expense(); }
+
+    Field { label: @tr("What for"); hint: @tr("Dinner by the sea"); text <=> Trips.expense-form.title; }
+    HorizontalLayout {
+        spacing: Theme.gap;
+        Field { label: @tr("Price"); input-type: InputType.decimal; text <=> Trips.expense-form.price; }
+        Field { label: @tr("Currency"); text <=> Trips.expense-form.currency; }
+    }
+    HorizontalLayout {
+        spacing: Theme.gap;
+        Field { label: @tr("Tax on top"); input-type: InputType.decimal; text <=> Trips.expense-form.tax; }
+        Field { label: @tr("Tip"); input-type: InputType.decimal; text <=> Trips.expense-form.tip; }
+    }
+    ChipRow {
+        for name[index] in Strings.categories: Chip {
+            text: name;
+            chosen: Trips.expense-form.category == index;
+            clicked => { Trips.expense-form.category = index; }
+        }
+    }
+    DateField { label: @tr("Day"); value <=> Trips.expense-form.day; }
+
+    Title { text: @tr("Who paid?"); }
+    ChipRow {
+        for person[index] in Trips.people: Chip {
+            text: person.name;
+            chosen: person.pays;
+            clicked => {
+                Trips.payers += person.pays ? -1 : 1;
+                Trips.people[index].pays = !person.pays;
+            }
+        }
+    }
+    if Trips.payers < 2: Caption { text: @tr("If several people paid, choose them all."); }
+    // One layout around them, so that those not shown leave no gap.
+    if Trips.payers > 1: VerticalLayout {
+        for person[index] in Trips.people: VerticalLayout {
+            padding-bottom: person.pays ? 12px : 0px;
+            if person.pays: Field {
+                label: @tr("{} paid (empty: the rest)", person.name);
+                input-type: InputType.decimal;
+                text: person.paid;
+                edited(text) => { Trips.people[index].paid = text; }
+            }
+        }
+    }
+
+    Title { text: @tr("Who shares it?"); }
+    ChipRow {
+        for person[index] in Trips.people: Chip {
+            text: person.name;
+            chosen: person.takes-part;
+            clicked => { Trips.people[index].takes-part = !person.takes-part; }
+        }
+    }
+    ChipRow {
+        Chip { text: @tr("Equally"); chosen: Trips.expense-form.split == SplitKind.equal; clicked => { Trips.expense-form.split = SplitKind.equal; } }
+        Chip { text: @tr("Amounts"); chosen: Trips.expense-form.split == SplitKind.amounts; clicked => { Trips.expense-form.split = SplitKind.amounts; } }
+        Chip { text: @tr("Percent"); chosen: Trips.expense-form.split == SplitKind.percent; clicked => { Trips.expense-form.split = SplitKind.percent; } }
+        Chip { text: @tr("Parts"); chosen: Trips.expense-form.split == SplitKind.ratio; clicked => { Trips.expense-form.split = SplitKind.ratio; } }
+    }
+    if Trips.expense-form.split != SplitKind.equal: VerticalLayout {
+        for person[index] in Trips.people: VerticalLayout {
+            padding-bottom: person.takes-part ? 12px : 0px;
+            if person.takes-part: Field {
+                label: Trips.expense-form.split == SplitKind.percent ? @tr("Percent for {}", person.name)
+                    : Trips.expense-form.split == SplitKind.ratio ? @tr("Parts for {}", person.name)
+                    : @tr("Amount for {}", person.name);
+                input-type: InputType.decimal;
+                text: person.part;
+                edited(text) => { Trips.people[index].part = text; }
+            }
+        }
+    }
+    Caption { text: @tr("Tax and tip are divided in the same proportion as the price."); }
+    if Trips.expense-form.id != "": Button {
+        quiet: true;
+        text: @tr("Delete the expense");
+        icon: @image-url("icons/trash.svg");
+        clicked => { Trips.delete-expense(Trips.expense-form.id); }
+    }
+}
+
+export component MemberFormPage inherits FormPage {
+    title: Trips.member-id != "" ? @tr("Rename") : @tr("Add a person");
+    problem: Strings.problem(Trips.problem);
+    cancelled => { Trips.form = Form.none; }
+    saved => { Trips.save-member(); }
+    Field { label: @tr("Name"); text <=> Trips.member-name; accepted => { Trips.save-member(); } }
+}
+
+export component PaymentFormPage inherits FormPage {
+    title: @tr("Record a payment");
+    problem: Strings.problem(Trips.problem);
+    cancelled => { Trips.form = Form.none; }
+    saved => { Trips.save-payment(); }
+    Caption { text: @tr("Who paid"); }
+    ChipRow {
+        for name[index] in Trips.member-names: Chip {
+            text: name;
+            chosen: Trips.payment-form.from == index;
+            clicked => { Trips.payment-form.from = index; }
+        }
+    }
+    Caption { text: @tr("To whom"); }
+    ChipRow {
+        for name[index] in Trips.member-names: Chip {
+            text: name;
+            chosen: Trips.payment-form.to == index;
+            clicked => { Trips.payment-form.to = index; }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.gap;
+        Field { label: @tr("Amount"); input-type: InputType.decimal; text <=> Trips.payment-form.amount; }
+        Field { label: @tr("Currency"); text <=> Trips.payment-form.currency; }
+    }
+    DateField { label: @tr("Day"); value <=> Trips.payment-form.day; }
+    Caption { text: @tr("This records money that changed hands. The app doesn't move money."); }
+}

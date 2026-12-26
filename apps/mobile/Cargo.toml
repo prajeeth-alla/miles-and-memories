@@ -13,8 +13,10 @@ name = "miles_and_memories"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+jiff = { workspace = true, features = ["tz-system", "tzdb-concatenated", "tzdb-zoneinfo"] }
 mm-api-client.workspace = true
 mm-domain.workspace = true
+mm-expense-engine.workspace = true
 mm-map-core.workspace = true
 mm-offline-storage.workspace = true
 tracing = { workspace = true, features = ["log"] }

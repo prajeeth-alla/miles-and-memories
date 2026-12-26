@@ -1,0 +1,161 @@
+import { Date, Time } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Caption, IconButton, Label, Sheet, Title } from "components.slint";
+import { Strings } from "strings.slint";
+
+export enum PickerKind { none, date, time }
+
+// The one date or time that is being picked. The field that asked for it
+// knows itself by `owner`, and takes the value when `answers` goes up.
+export global Picker {
+    in-out property <PickerKind> kind;
+    in-out property <string> owner;
+    in-out property <Date> date;
+    in-out property <Time> time;
+    in-out property <bool> cleared;
+    in-out property <int> answers;
+
+    public function answer(cleared: bool) {
+        self.cleared = cleared;
+        self.kind = PickerKind.none;
+        self.answers += 1;
+    }
+}
+
+component Cell inherits Rectangle {
+    in property <string> text;
+    in property <string> label: root.text;
+    in property <bool> chosen;
+    callback clicked;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-item-selected: root.chosen;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        width: min(parent.width, 44px);
+        height: min(parent.height, 40px);
+        border-radius: self.height / 2;
+        background: root.chosen ? Theme.sea : touch.pressed ? Theme.sea-soft : transparent;
+    }
+    Text {
+        text: root.text;
+        color: root.chosen ? white : Theme.ink;
+        font-size: 1rem;
+        font-weight: root.chosen ? 700 : 500;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Calendar inherits VerticalLayout {
+    // The month on show. It starts with the one of the value.
+    property <int> year: Picker.date.year;
+    property <int> month: Picker.date.month;
+    property <bool> leap: mod(root.year, 4) == 0 && (mod(root.year, 100) != 0 || mod(root.year, 400) == 0);
+    property <int> days: root.month == 2 ? (root.leap ? 29 : 28)
+        : root.month == 4 || root.month == 6 || root.month == 9 || root.month == 11 ? 30 : 31;
+    // The weekday of the 1st, from Monday = 0. (Sakamoto's method.)
+    property <int> shifted: root.month < 3 ? root.year - 1 : root.year;
+    property <[int]> terms: [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    property <int> first: mod(
+        root.shifted + floor(root.shifted / 4) - floor(root.shifted / 100) + floor(root.shifted / 400) + root.terms[root.month - 1], 7);
+    property <length> cell: self.width / 7;
+
+    function turn(by: int) {
+        root.month += by;
+        if (root.month < 1) { root.month = 12; root.year -= 1; }
+        if (root.month > 12) { root.month = 1; root.year += 1; }
+    }
+
+    HorizontalLayout {
+        IconButton { icon: @image-url("icons/back.svg"); label: @tr("Month before"); clicked => { root.turn(-1); } }
+        Title {
+            text: Strings.months[root.month - 1] + " " + root.year;
+            horizontal-stretch: 1;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        IconButton { icon: @image-url("icons/forward.svg"); label: @tr("Month after"); clicked => { root.turn(1); } }
+    }
+    Rectangle {
+        height: 28px;
+        for name[index] in Strings.weekday-letters: Caption {
+            x: index * root.cell;
+            width: root.cell;
+            text: name;
+            horizontal-alignment: center;
+        }
+    }
+    Rectangle {
+        // Always six weeks, so that nothing jumps from month to month.
+        height: 6 * 44px;
+        for index in root.days: Cell {
+            property <int> place: index + root.first;
+            x: mod(self.place, 7) * root.cell;
+            y: floor(self.place / 7) * 44px;
+            width: root.cell;
+            height: 44px;
+            text: index + 1;
+            label: Strings.date(index + 1, root.month, root.year);
+            chosen: Picker.date == { year: root.year, month: root.month, day: index + 1 };
+            clicked => {
+                Picker.date = { year: root.year, month: root.month, day: index + 1 };
+                Picker.answer(false);
+            }
+        }
+    }
+}
+
+component Clock inherits VerticalLayout {
+    property <length> cell: self.width / 6;
+    spacing: 6px;
+    function minute(value: int) {
+        Picker.time = { hour: Picker.time.hour, minute: mod(value + 60, 60), second: 0 };
+    }
+    HorizontalLayout {
+        IconButton { icon: @image-url("icons/minus.svg"); label: @tr("A minute earlier"); clicked => { root.minute(Picker.time.minute - 1); } }
+        Title {
+            text: Strings.time(Picker.time.hour, Picker.time.minute);
+            font-size: 1.8rem;
+            horizontal-stretch: 1;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        IconButton { icon: @image-url("icons/plus.svg"); label: @tr("A minute later"); clicked => { root.minute(Picker.time.minute + 1); } }
+    }
+    Caption { text: @tr("Hour"); }
+    Rectangle {
+        height: 4 * 44px;
+        for hour in 24: Cell {
+            x: mod(hour, 6) * root.cell;
+            y: floor(hour / 6) * 44px;
+            width: root.cell;
+            height: 44px;
+            text: hour;
+            chosen: Picker.time.hour == hour;
+            clicked => { Picker.time = { hour: hour, minute: Picker.time.minute, second: 0 }; }
+        }
+    }
+    Caption { text: @tr("Minute"); }
+    Rectangle {
+        height: 2 * 44px;
+        for step in 12: Cell {
+            x: mod(step, 6) * root.cell;
+            y: floor(step / 6) * 44px;
+            width: root.cell;
+            height: 44px;
+            text: (step < 2 ? "0" : "") + step * 5;
+            chosen: Picker.time.minute == step * 5;
+            clicked => { root.minute(step * 5); }
+        }
+    }
+    Button { text: @tr("Set the time"); clicked => { Picker.answer(false); } }
+    Button { quiet: true; text: @tr("No fixed time"); clicked => { Picker.answer(true); } }
+}
+
+export component PickerSheet inherits Sheet {
+    open: Picker.kind != PickerKind.none;
+    dismissed => { Picker.kind = PickerKind.none; }
+    Label { text: Picker.owner; font-weight: 600; horizontal-alignment: center; }
+    if Picker.kind == PickerKind.date: Calendar { }
+    if Picker.kind == PickerKind.time: Clock { }
+}

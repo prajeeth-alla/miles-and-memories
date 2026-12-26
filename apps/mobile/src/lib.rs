@@ -5,6 +5,7 @@
 
 mod app;
 mod stats;
+mod trips;
 
 #[cfg(target_os = "android")]
 mod android;

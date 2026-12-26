@@ -13,7 +13,9 @@ mm-domain = { path = "crates/domain" }
 mm-offline-storage = { path = "crates/offline-storage" }
 mm-map-core = { path = "crates/map-core" }
 mm-api-client = { path = "crates/api-client" }
+mm-expense-engine = { path = "crates/expense-engine" }
 
+jiff = { version = "0.2", default-features = false, features = ["std", "serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

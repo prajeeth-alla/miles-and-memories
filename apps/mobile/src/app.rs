@@ -5,10 +5,10 @@
 use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use mm_api_client::ApiClient;
-use mm_domain::{BoundingBox, Coordinate, PlaceId, SavedPlace};
+use mm_domain::{BoundingBox, Coordinate, PlaceId, SavedPlace, TripId};
 use mm_map_core::{
     DownloadLimits, Frame, MapConfig, MapEngine, MapNotice, Pinch, Pointer, PointerAction, RegionPlan, RegionProgress,
     SavedRegion,
@@ -26,7 +26,7 @@ const API_URL: &str = env!("MM_API_URL");
 /// The deepest level with tiles of its own. The map draws them larger past it.
 const DOWNLOAD_ZOOMS: std::ops::RangeInclusive<u8> = 0..=14;
 
-type Failure = Box<dyn std::error::Error>;
+pub(crate) type Failure = Box<dyn std::error::Error>;
 
 thread_local! {
     /// The running app, for news that arrives from other threads and from the
@@ -34,9 +34,11 @@ thread_local! {
     static CONTROLLER: RefCell<Option<Rc<Controller>>> = const { RefCell::new(None) };
 }
 
-struct Controller {
-    ui: slint::Weak<App>,
-    storage: Storage,
+pub(crate) struct Controller {
+    pub(crate) ui: slint::Weak<App>,
+    pub(crate) storage: Storage,
+    /// The trip on screen.
+    pub(crate) trip: Cell<Option<TripId>>,
     data_directory: std::path::PathBuf,
     started: Instant,
     map: RefCell<Option<MapEngine>>,
@@ -66,6 +68,7 @@ pub fn run(data_directory: &Path, started: Instant) -> Result<(), Failure> {
     let controller = Rc::new(Controller {
         ui: ui.as_weak(),
         storage,
+        trip: Cell::default(),
         data_directory: data_directory.to_owned(),
         started,
         map: RefCell::default(),
@@ -81,7 +84,9 @@ pub fn run(data_directory: &Path, started: Instant) -> Result<(), Failure> {
         measurement: slint::Timer::default(),
     });
     controller.refresh_places()?;
+    controller.refresh_trips()?;
     connect(&ui, &controller);
+    crate::trips::connect(&ui, &controller);
     CONTROLLER.set(Some(Rc::clone(&controller)));
     tracing::info!(elapsed_ms = started.elapsed().as_millis() as u64, "ui ready");
 
@@ -113,31 +118,32 @@ fn with_controller(action: impl FnOnce(&Rc<Controller>)) {
     }
 }
 
-fn connect(ui: &App, controller: &Rc<Controller>) {
-    /// A closure that holds the controller weakly: the controller outlives
-    /// the event loop, and a cycle would keep both forever.
-    macro_rules! on {
-        ($controller:ident, || $body:expr) => {{
-            let weak = Rc::downgrade(controller);
-            move || {
-                if let Some($controller) = weak.upgrade() {
-                    $body;
-                }
+/// A closure that holds the controller weakly: the controller outlives
+/// the event loop, and a cycle would keep both forever.
+macro_rules! on {
+    ($held:expr, $controller:ident, || $body:expr) => {{
+        let weak = std::rc::Rc::downgrade($held);
+        move || {
+            if let Some($controller) = weak.upgrade() {
+                $body;
             }
-        }};
-        ($controller:ident, |$($argument:ident),+| $body:expr) => {{
-            let weak = Rc::downgrade(controller);
-            move |$($argument),+| {
-                if let Some($controller) = weak.upgrade() {
-                    $body;
-                }
+        }
+    }};
+    ($held:expr, $controller:ident, |$($argument:ident),+| $body:expr) => {{
+        let weak = std::rc::Rc::downgrade($held);
+        move |$($argument),+| {
+            if let Some($controller) = weak.upgrade() {
+                $body;
             }
-        }};
-    }
+        }
+    }};
+}
+pub(crate) use on;
 
-    ui.on_page_changed(on!(c, |page| c.page_changed(page)));
-    ui.on_map_resized(on!(c, |width, height| c.map_resized(width, height)));
-    ui.on_map_pointer(on!(c, |id, phase, x, y| c.with_map(|map| {
+fn connect(ui: &App, controller: &Rc<Controller>) {
+    ui.on_page_changed(on!(controller, c, |page| c.page_changed(page)));
+    ui.on_map_resized(on!(controller, c, |width, height| c.map_resized(width, height)));
+    ui.on_map_pointer(on!(controller, c, |id, phase, x, y| c.with_map(|map| {
         let action = match phase {
             PointerPhase::Down => PointerAction::Down,
             PointerPhase::Move => PointerAction::Move,
@@ -146,7 +152,7 @@ fn connect(ui: &App, controller: &Rc<Controller>) {
         };
         map.pointer(Pointer { id: id.unsigned_abs(), action, x: x.into(), y: y.into() });
     })));
-    ui.on_map_pinch(on!(c, |x, y, dx, dy, scale, degrees| c.with_map(|map| {
+    ui.on_map_pinch(on!(controller, c, |x, y, dx, dy, scale, degrees| c.with_map(|map| {
         map.pinch(Pinch {
             x: x.into(),
             y: y.into(),
@@ -156,22 +162,22 @@ fn connect(ui: &App, controller: &Rc<Controller>) {
             degrees: degrees.into(),
         });
     })));
-    ui.on_map_pinch_end(on!(c, || c.with_map(MapEngine::pinch_end)));
-    ui.on_map_zoom(on!(c, |x, y, levels| c.with_map(|map| map.zoom_by(x.into(), y.into(), levels.into()))));
-    ui.on_offline_changed(on!(c, |offline| c.with_map(|map| map.set_offline(offline))));
-    ui.on_downloads_opened(on!(c, || c.plan_download()));
-    ui.on_download(on!(c, || c.download()));
-    ui.on_set_downloading(on!(c, |id, active| c.with_map(|map| map.set_downloading(id.into(), active))));
-    ui.on_delete_region(on!(c, |id| c.with_map(|map| map.delete_region(id.into()))));
-    ui.on_save_place(on!(c, |name| c.report(c.save_place(&name))));
-    ui.on_delete_place(on!(c, |id| c.report(c.delete_place(&id))));
-    ui.on_show_place(on!(c, |id| c.report(c.show_place(&id))));
-    ui.on_check_server(on!(c, || c.check_server()));
-    ui.on_measure(on!(c, || c.measure()));
+    ui.on_map_pinch_end(on!(controller, c, || c.with_map(MapEngine::pinch_end)));
+    ui.on_map_zoom(on!(controller, c, |x, y, levels| c.with_map(|map| map.zoom_by(x.into(), y.into(), levels.into()))));
+    ui.on_offline_changed(on!(controller, c, |offline| c.with_map(|map| map.set_offline(offline))));
+    ui.on_downloads_opened(on!(controller, c, || c.plan_download()));
+    ui.on_download(on!(controller, c, || c.download()));
+    ui.on_set_downloading(on!(controller, c, |id, active| c.with_map(|map| map.set_downloading(id.into(), active))));
+    ui.on_delete_region(on!(controller, c, |id| c.with_map(|map| map.delete_region(id.into()))));
+    ui.on_save_place(on!(controller, c, |name| c.report(c.save_place(&name))));
+    ui.on_delete_place(on!(controller, c, |id| c.report(c.delete_place(&id))));
+    ui.on_show_place(on!(controller, c, |id| c.report(c.show_place(&id))));
+    ui.on_check_server(on!(controller, c, || c.check_server()));
+    ui.on_measure(on!(controller, c, || c.measure()));
 }
 
 impl Controller {
-    fn with_ui(&self, action: impl FnOnce(&App)) {
+    pub(crate) fn with_ui(&self, action: impl FnOnce(&App)) {
         if let Some(ui) = self.ui.upgrade() {
             action(&ui);
         }
@@ -183,7 +189,7 @@ impl Controller {
         }
     }
 
-    fn report(&self, result: Result<(), Failure>) {
+    pub(crate) fn report(&self, result: Result<(), Failure>) {
         if let Err(error) = result {
             self.problem(&error.to_string());
         }
@@ -353,8 +359,7 @@ impl Controller {
         let Some(at) = self.pressed_at.get() else {
             return Ok(());
         };
-        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
-        self.storage.save_place(&SavedPlace::new(name, at, i64::try_from(now)?)?)?;
+        self.storage.save_place(&SavedPlace::new(name, at, now_ms())?)?;
         self.with_ui(|ui| ui.set_naming(false));
         self.refresh_places()
     }
@@ -367,10 +372,15 @@ impl Controller {
     fn show_place(&self, id: &str) -> Result<(), Failure> {
         let id: PlaceId = id.parse()?;
         if let Some(place) = self.storage.places()?.into_iter().find(|place| place.id == id) {
-            self.with_ui(|ui| ui.set_page(Page::Map));
-            self.start_map()?;
-            self.with_map(|map| map.fly_to(place.position, 13.0));
+            self.show_on_map(place.position)?;
         }
+        Ok(())
+    }
+
+    pub(crate) fn show_on_map(&self, at: Coordinate) -> Result<(), Failure> {
+        self.with_ui(|ui| ui.set_page(Page::Map));
+        self.start_map()?;
+        self.with_map(|map| map.fly_to(at, 13.0));
         Ok(())
     }
 
@@ -470,6 +480,10 @@ fn region_item(region: &SavedRegion, strings: &Strings<'_>) -> RegionItem {
     }
 }
 
+pub(crate) fn now_ms() -> i64 {
+    jiff::Timestamp::now().as_millisecond()
+}
+
 /// A number for the next region that no other has. Phase 2 names regions after
 /// the place that they show.
 fn next_number(regions: &[SavedRegion]) -> i32 {
@@ -477,7 +491,7 @@ fn next_number(regions: &[SavedRegion]) -> i32 {
     i32::try_from(last).unwrap_or(0) + 1
 }
 
-fn position_text(at: Coordinate) -> String {
+pub(crate) fn position_text(at: Coordinate) -> String {
     let side = |value: f64, positive: char, negative: char| if value < 0.0 { negative } else { positive };
     let (latitude, longitude) = (at.latitude(), at.longitude());
     format!(

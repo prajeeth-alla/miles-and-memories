@@ -2,13 +2,22 @@ import { Theme } from "theme.slint";
 import { HomePage } from "home.slint";
 import { MapPage } from "map.slint";
 import { DiagnosticsPage } from "diagnostics.slint";
-import { PlaceItem, PointerPhase, RegionItem } from "models.slint";
+import { Picker, PickerKind, PickerSheet } from "pickers.slint";
+import { TripFormPage, TripsPage } from "trips.slint";
+import { ActivityFormPage, ExpenseFormPage, MemberFormPage, PaymentFormPage, TripPage } from "trip.slint";
+import {
+    ActivityItem, BalanceItem, BudgetItem, DayItem, ExpenseItem, Form, MemberItem, PaymentItem, PersonRow, PlaceItem,
+    PointerPhase, Problem, RegionItem, SplitKind, TransferItem, TripItem, Trips
+} from "models.slint";
 
 import { Strings } from "strings.slint";
 
-export { PlaceItem, PointerPhase, RegionItem, Strings }
+export {
+    ActivityItem, BalanceItem, BudgetItem, DayItem, ExpenseItem, Form, MemberItem, PaymentItem, PersonRow, PlaceItem,
+    PointerPhase, Problem, RegionItem, SplitKind, Strings, TransferItem, TripItem, Trips
+}
 
-export enum Page { home, map, diagnostics }
+export enum Page { home, map, trips, diagnostics }
 
 component NavItem inherits Rectangle {
     in property <string> text;
@@ -99,9 +108,45 @@ export component App inherits Window {
 
     changed page => { root.page-changed(root.page); }
 
+    // Android's back key closes what is on top. On Home it leaves the app.
+    function back() -> bool {
+        if (Picker.kind != PickerKind.none) {
+            Picker.kind = PickerKind.none;
+        } else if (Trips.form != Form.none) {
+            Trips.form = Form.none;
+        } else if (trip-page.deleting) {
+            trip-page.deleting = false;
+        } else if (Trips.open) {
+            Trips.close();
+        } else if (root.naming) {
+            root.naming = false;
+        } else if (root.downloads-open) {
+            root.downloads-open = false;
+        } else if (root.page != Page.home) {
+            root.page = Page.home;
+        } else {
+            return false;
+        }
+        return true;
+    }
+    property <Form> form: Trips.form;
+    // A field that goes with its form leaves the keys to nobody.
+    changed form => { keys.focus(); }
+    property <PickerKind> picker: Picker.kind;
+    // The keyboard makes room for the picker.
+    changed picker => { keys.focus(); }
+    init => { keys.focus(); }
+
     // The keyboard covers the navigation, so sheets stand on whichever is higher.
     property <length> keyboard: root.virtual-keyboard-size.height > 0 ? root.height - root.virtual-keyboard-position.y : 0px;
     property <length> nav-height: 68px + root.safe-area-insets.bottom;
+
+    keys := FocusScope {
+        focus-on-click: false;
+        width: 0;
+        height: 0;
+        key-pressed(event) => { event.text == Key.Back && root.back() ? accept : reject }
+    }
 
     pages := Rectangle {
         x: 0;
@@ -112,11 +157,11 @@ export component App inherits Window {
 
         // All pages are in place, side by side, and the row slides.
         Rectangle {
-            property <float> at: root.page == Page.home ? 0 : root.page == Page.map ? 1 : 2;
+            property <float> at: root.page == Page.home ? 0 : root.page == Page.map ? 1 : root.page == Page.trips ? 2 : 3;
             animate at { duration: Theme.smooth; easing: ease-out; }
             x: -self.at * pages.width;
             y: 0;
-            width: pages.width * 3;
+            width: pages.width * 4;
             height: pages.height;
 
             HomePage {
@@ -158,11 +203,18 @@ export component App inherits Window {
                 delete-region(id) => { root.delete-region(id); }
                 save-place(name) => { root.save-place(name); }
             }
-            DiagnosticsPage {
+            TripsPage {
                 x: pages.width * 2;
                 width: pages.width;
                 height: 100%;
-                visible: parent.at > 1;
+                visible: parent.at > 1 && parent.at < 3;
+                top-inset: root.safe-area-insets.top;
+            }
+            DiagnosticsPage {
+                x: pages.width * 3;
+                width: pages.width;
+                height: 100%;
+                visible: parent.at > 2;
                 top-inset: root.safe-area-insets.top;
                 build: root.build;
                 startup: root.startup;
@@ -203,6 +255,12 @@ export component App inherits Window {
                 clicked => { root.page = Page.map; }
             }
             NavItem {
+                text: @tr("Trips");
+                icon: @image-url("icons/trips.svg");
+                current: root.page == Page.trips;
+                clicked => { root.page = Page.trips; }
+            }
+            NavItem {
                 text: @tr("Diagnostics");
                 icon: @image-url("icons/gauge.svg");
                 current: root.page == Page.diagnostics;
@@ -210,4 +268,27 @@ export component App inherits Window {
             }
         }
     }
+
+    // A trip and the forms cover the navigation.
+    trip-page := TripPage {
+        property <float> shown: Trips.open ? 1 : 0;
+        animate shown { duration: Theme.smooth; easing: ease-out; }
+        x: (1 - self.shown) * root.width;
+        width: 100%;
+        height: 100%;
+        visible: self.shown > 0;
+        top-inset: root.safe-area-insets.top;
+        bottom-inset: root.safe-area-insets.bottom;
+    }
+    property <length> form-inset: max(root.keyboard, root.safe-area-insets.bottom);
+    if Trips.form == Form.trip: TripFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
+    if Trips.form == Form.activity: ActivityFormPage {
+        top-inset: root.safe-area-insets.top;
+        bottom-inset: root.form-inset;
+        places: root.places;
+    }
+    if Trips.form == Form.expense: ExpenseFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
+    if Trips.form == Form.member: MemberFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
+    if Trips.form == Form.payment: PaymentFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
+    PickerSheet { width: 100%; height: 100%; bottom-inset: root.safe-area-insets.bottom + Theme.margin; }
 }
