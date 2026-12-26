@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "slint's generated code")]
 
 mod app;
+mod backup;
 mod stats;
 mod trips;
 

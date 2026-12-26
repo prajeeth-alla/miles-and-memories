@@ -7,7 +7,7 @@ Accepted, 2026-12-25.
 **Decision.** Slint 1.19 under its royalty-free licence. The comparison is in [framework.md](../phase-0/framework.md).
 
 **Consequences.**
-- The app shows Slint's attribution, today on the Diagnostics page. It needs a permanent place when that page goes.
+- The app shows Slint's attribution, on the Settings page.
 - TalkBack doesn't work until Slint ships it. A public Android release waits for that, or we help finish the open pull requests.
 - Slint translates only in `.slint` files, so Rust takes every text from `ui/strings.slint`.
 - The logic is in plain crates. Another framework would replace `apps/mobile`, not the rest.

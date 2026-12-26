@@ -38,7 +38,7 @@ Automated tests: 19, all pass. One downloads an area, stops the server, and chec
 | Battery | can't be measured | open |
 | Release APK, bundle | 26.9 MB, 12.8 MB | the same |
 
-To measure on a phone: install the debug APK, open Diagnostics, and press *Measure a map flight*.
+To measure on a phone: install the debug APK, open Settings, and press *Measure a map flight*.
 
 ### Map tiles
 

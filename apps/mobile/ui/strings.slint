@@ -21,6 +21,19 @@ export global Strings {
     public pure function no-server() -> string { @tr("This build has no server address") }
     public pure function checking() -> string { @tr("Checking…") }
 
+    // MARK: Backup
+
+    public pure function backup-saved() -> string { @tr("The backup file is saved.") }
+    public pure function backup-failed() -> string { @tr("The backup couldn't be saved. Try another place for the file.") }
+    public pure function restored(trips: int, places: int) -> string {
+        @tr("trips, places" => "Added {0} and {1}.",
+            @tr("{n} trip" | "{n} trips" % trips), @tr("{n} place" | "{n} places" % places))
+    }
+    public pure function nothing-to-restore() -> string { @tr("All trips and places in this file are here already.") }
+    public pure function not-a-backup() -> string { @tr("This file isn't a complete backup of this app. Nothing was changed.") }
+    public pure function backup-too-new() -> string { @tr("A newer version of the app made this file. Update the app first.") }
+    public pure function restore-failed() -> string { @tr("The file couldn't be restored. Nothing was changed.") }
+
     // MARK: Days and times
 
     out property <[string]> months: [

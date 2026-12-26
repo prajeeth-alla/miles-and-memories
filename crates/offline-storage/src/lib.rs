@@ -5,8 +5,10 @@ use std::path::Path;
 use mm_domain::{Coordinate, SavedPlace};
 use rusqlite::{Connection, params};
 
+mod backup;
 mod trips;
 
+pub use backup::{Backup, Restored};
 pub use trips::{ExpenseChange, HistoryEntry};
 
 /// Applied in order, each in a transaction with its `user_version`. Never edit

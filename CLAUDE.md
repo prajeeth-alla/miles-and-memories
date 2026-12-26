@@ -9,9 +9,11 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace                       # one crate while working: -p mm-map-core
 MM_API_URL=http://127.0.0.1:8080 cargo run -p miles-and-memories   # the app on the desktop
-scripts/build-android.sh debug x86_64        # for the emulator; without x86_64 for a phone
+MM_PROFILE=preview scripts/build-android.sh debug x86_64   # for the emulator
+scripts/build-android.sh debug               # for a phone: small, and slower to build
 ```
 
+- **Keep the app small.** `docs/phase-0/binary-size.md` has the sizes and what they come from. Measure before and after a new dependency.
 - A first Android build takes minutes: run it in the background. A release takes longer, so build one only for sizes or signing.
 - Emulator without a GPU: `emulator -avd mm_phase0 -no-window -gpu swiftshader_indirect`. Its frame rates say nothing about a phone.
 - `apps/mobile/platform/android/app/src/main/jniLibs` belongs to the build script: never run two Android builds at once.

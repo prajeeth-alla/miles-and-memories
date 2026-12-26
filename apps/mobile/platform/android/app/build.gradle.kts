@@ -1,5 +1,5 @@
 // Packages the native library that scripts/build-android.sh puts into
-// src/main/jniLibs. The app has no Java or Kotlin of its own.
+// src/main/jniLibs. MainActivity.java is all the Java there is.
 plugins {
     id("com.android.application")
 }

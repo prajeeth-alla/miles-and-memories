@@ -1,13 +1,16 @@
+use std::collections::BTreeMap;
+
 use mm_domain::{
     Activity, ActivityId, Coordinate, Expense, ExpenseId, Member, MemberId, Payment, PaymentId, Trip, TripId,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use crate::{Storage, StorageError};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ExpenseChange {
     Created,
     Edited,
@@ -15,14 +18,14 @@ pub enum ExpenseChange {
 }
 
 /// A line of an expense's history, with the expense as it was then.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryEntry {
     pub change: ExpenseChange,
     pub at_ms: i64,
     pub expense: Expense,
 }
 
-fn invalid(error: impl std::fmt::Display) -> StorageError {
+pub(crate) fn invalid(error: impl std::fmt::Display) -> StorageError {
     StorageError::Corrupt(error.to_string())
 }
 
@@ -47,6 +50,11 @@ fn text(value: &impl Serialize) -> Result<String, StorageError> {
 
 fn optional_text(value: Option<&impl Serialize>) -> Result<Option<String>, StorageError> {
     value.map(text).transpose()
+}
+
+/// An ID that another trip uses saves nothing, which is no success.
+fn of_its_trip(saved: usize) -> Result<(), StorageError> {
+    if saved > 0 { Ok(()) } else { Err(invalid("an ID belongs to another trip")) }
 }
 
 /// Runs a query and reads each row.
@@ -122,7 +130,14 @@ impl Storage {
         Ok(self.connection.execute("DELETE FROM trips WHERE id = ?1", [id.to_string()])? > 0)
     }
 
-    fn atomically<T>(&self, action: impl FnOnce(&Self) -> Result<T, StorageError>) -> Result<T, StorageError> {
+    /// All of `action` or nothing. Within another one it is a part of that.
+    pub(crate) fn atomically<T>(
+        &self,
+        action: impl FnOnce(&Self) -> Result<T, StorageError>,
+    ) -> Result<T, StorageError> {
+        if !self.connection.is_autocommit() {
+            return action(self);
+        }
         // Rolls back when it is dropped without a commit.
         let transaction = self.connection.unchecked_transaction()?;
         let result = action(self)?;
@@ -136,12 +151,13 @@ impl Storage {
 impl Storage {
     pub fn save_member(&self, member: &Member) -> Result<(), StorageError> {
         member.validate().map_err(invalid)?;
-        self.connection.execute(
+        let saved = self.connection.execute(
             "INSERT INTO members (id, trip_id, name, role, has_left) VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT (id) DO UPDATE SET name = excluded.name, role = excluded.role, has_left = excluded.has_left",
+             ON CONFLICT (id) DO UPDATE SET name = excluded.name, role = excluded.role, has_left = excluded.has_left
+                 WHERE trip_id = excluded.trip_id",
             params![text(&member.id)?, text(&member.trip)?, member.name, text(&member.role)?, member.left],
         )?;
-        Ok(())
+        of_its_trip(saved)
     }
 
     /// In the order in which they joined, with those who left.
@@ -184,14 +200,15 @@ impl Storage {
 impl Storage {
     pub fn save_activity(&self, activity: &Activity, trip: &Trip) -> Result<(), StorageError> {
         activity.validate(trip).map_err(invalid)?;
-        self.connection.execute(
+        let saved = self.connection.execute(
             "INSERT INTO activities (id, trip_id, day, position, title, notes, start_time, end_time, travel_minutes,
                  latitude, longitude, estimated_cost)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT (id) DO UPDATE SET day = excluded.day, position = excluded.position, title = excluded.title,
                  notes = excluded.notes, start_time = excluded.start_time, end_time = excluded.end_time,
                  travel_minutes = excluded.travel_minutes, latitude = excluded.latitude,
-                 longitude = excluded.longitude, estimated_cost = excluded.estimated_cost",
+                 longitude = excluded.longitude, estimated_cost = excluded.estimated_cost
+                 WHERE trip_id = excluded.trip_id",
             params![
                 text(&activity.id)?,
                 text(&activity.trip)?,
@@ -207,7 +224,7 @@ impl Storage {
                 activity.estimated_cost
             ],
         )?;
-        Ok(())
+        of_its_trip(saved)
     }
 
     /// By day, in the order that people gave them.
@@ -256,6 +273,14 @@ impl Storage {
 impl Storage {
     /// Saves an expense, its shares and a line of its history together.
     pub fn save_expense(&self, expense: &Expense, now_ms: i64) -> Result<(), StorageError> {
+        self.atomically(|storage| {
+            let change = storage.write_expense(expense)?;
+            storage.record(expense, change, now_ms)
+        })
+    }
+
+    /// Saves an expense without a line in its history, which it returns.
+    pub(crate) fn write_expense(&self, expense: &Expense) -> Result<ExpenseChange, StorageError> {
         expense.validate().map_err(invalid)?;
         self.atomically(|storage| {
             let id = text(&expense.id)?;
@@ -265,12 +290,13 @@ impl Storage {
                 [&id],
                 |row| row.get(0),
             )?;
-            storage.connection.execute(
+            let saved = storage.connection.execute(
                 "INSERT INTO expenses (id, trip_id, title, category, day, currency, price, tax, tip, split, created_at_ms)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                  ON CONFLICT (id) DO UPDATE SET title = excluded.title, category = excluded.category, day = excluded.day,
                      currency = excluded.currency, price = excluded.price, tax = excluded.tax, tip = excluded.tip,
-                     split = excluded.split",
+                     split = excluded.split
+                 WHERE trip_id = excluded.trip_id",
                 params![
                     id,
                     trip,
@@ -285,6 +311,7 @@ impl Storage {
                     expense.created_at_ms
                 ],
             )?;
+            of_its_trip(saved)?;
             for table in ["expense_payers", "expense_shares"] {
                 storage.connection.execute(&format!("DELETE FROM {table} WHERE expense_id = ?1"), [&id])?;
             }
@@ -296,7 +323,7 @@ impl Storage {
                     params![trip, id, member.to_string(), amount],
                 )?;
             }
-            storage.record(expense, if known { "edited" } else { "created" }, now_ms)
+            Ok(if known { ExpenseChange::Edited } else { ExpenseChange::Created })
         })
     }
 
@@ -305,17 +332,17 @@ impl Storage {
             let deleted =
                 storage.connection.execute("DELETE FROM expenses WHERE id = ?1", [expense.id.to_string()])? > 0;
             if deleted {
-                storage.record(expense, "deleted", now_ms)?;
+                storage.record(expense, ExpenseChange::Deleted, now_ms)?;
             }
             Ok(deleted)
         })
     }
 
-    fn record(&self, expense: &Expense, change: &str, now_ms: i64) -> Result<(), StorageError> {
+    pub(crate) fn record(&self, expense: &Expense, change: ExpenseChange, now_ms: i64) -> Result<(), StorageError> {
         let json = serde_json::to_string(expense).map_err(invalid)?;
         self.connection.execute(
             "INSERT INTO expense_history (trip_id, expense_id, change, at_ms, expense) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![expense.trip.to_string(), expense.id.to_string(), change, now_ms, json],
+            params![expense.trip.to_string(), expense.id.to_string(), text(&change)?, now_ms, json],
         )?;
         Ok(())
     }
@@ -353,14 +380,9 @@ impl Storage {
     pub fn expense_history(&self, trip: TripId) -> Result<Vec<HistoryEntry>, StorageError> {
         let sql = "SELECT change, at_ms, expense FROM expense_history WHERE trip_id = ?1 ORDER BY id DESC";
         all(&self.connection, sql, [trip.to_string()], |row| {
-            let change: String = row.get("change")?;
             let expense: String = row.get("expense")?;
             Ok(HistoryEntry {
-                change: match change.as_str() {
-                    "created" => ExpenseChange::Created,
-                    "edited" => ExpenseChange::Edited,
-                    _ => ExpenseChange::Deleted,
-                },
+                change: read(row, "change")?,
                 at_ms: row.get("at_ms")?,
                 expense: serde_json::from_str(&expense).map_err(invalid)?,
             })
@@ -414,6 +436,11 @@ impl Storage {
         Ok(found.optional()?)
     }
 
+    pub(crate) fn settings(&self) -> Result<BTreeMap<String, String>, StorageError> {
+        let rows = all(&self.connection, "SELECT name, value FROM settings", [], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.into_iter().collect())
+    }
+
     pub fn set_setting(&self, name: &str, value: &str) -> Result<(), StorageError> {
         self.connection.execute(
             "INSERT INTO settings (name, value) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
@@ -424,7 +451,7 @@ impl Storage {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use mm_domain::{Category, Role, ledger};
 
     use super::*;
@@ -447,7 +474,7 @@ mod tests {
         Member { id: MemberId::generate(), trip: trip.id, name: name.into(), role, left: false }
     }
 
-    fn expense(trip: &Trip, members: &[Member]) -> Expense {
+    pub(crate) fn expense(trip: &Trip, members: &[Member]) -> Expense {
         let everyone: Vec<_> = members.iter().map(|member| member.id).collect();
         let mut expense = Expense {
             id: ExpenseId::generate(),
@@ -468,7 +495,7 @@ mod tests {
         expense
     }
 
-    fn with_trip() -> (Storage, Trip, Vec<Member>) {
+    pub(crate) fn with_trip() -> (Storage, Trip, Vec<Member>) {
         let storage = Storage::in_memory().unwrap();
         let trip = trip();
         let members = vec![member(&trip, "Asha", Role::Owner), member(&trip, "Ben", Role::Participant)];

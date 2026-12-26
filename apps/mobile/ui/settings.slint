@@ -9,15 +9,19 @@ component Reading inherits VerticalLayout {
     Label { text: root.value; font-weight: 600; }
 }
 
-// Phase 0's measurements. This page leaves the app with Phase 1.
-export component DiagnosticsPage inherits Rectangle {
+export component SettingsPage inherits Rectangle {
     in property <length> top-inset;
+    // Whether this system lets the app save and open files.
+    in property <bool> has-backup-files;
+    in property <string> backup-news;
     in property <string> build;
     in property <string> startup;
     in property <string> frames;
     in property <string> storage;
     in property <string> server;
     in property <bool> server-configured;
+    callback back-up;
+    callback restore;
     callback check-server;
     callback measure;
 
@@ -31,7 +35,40 @@ export component DiagnosticsPage inherits Rectangle {
             padding: Theme.margin;
             padding-top: root.top-inset + Theme.margin;
             spacing: 16px;
-            Title { text: @tr("Diagnostics"); font-size: 1.6rem; }
+            Title { text: @tr("Settings"); font-size: 1.6rem; }
+
+            Title { text: @tr("Changing phones"); }
+            if root.has-backup-files: Card {
+                VerticalLayout {
+                    padding: Theme.margin;
+                    spacing: 14px;
+                    Caption { text: @tr("A backup file holds your trips, expenses, saved places and settings, but no offline maps. Keep it somewhere other than this phone. It isn't encrypted, so anyone who has it can read it."); }
+                    Button {
+                        text: @tr("Save a backup file");
+                        icon: @image-url("icons/download.svg");
+                        clicked => { root.back-up(); }
+                    }
+                    Button {
+                        quiet: true;
+                        text: @tr("Restore from a file");
+                        clicked => { root.restore(); }
+                    }
+                    if root.backup-news != "": Label {
+                        text: root.backup-news;
+                        font-weight: 600;
+                    }
+                    Caption { text: @tr("Restoring only adds what is missing here. It never changes or deletes anything."); }
+                }
+            }
+            if root.has-backup-files: Caption {
+                text: @tr("Android can also keep an encrypted copy in your Google account and bring it to a new phone. That takes Android 9 or later, a screen lock, and backup turned on in the phone's settings.");
+            }
+            if !root.has-backup-files: Caption {
+                text: @tr("Backup files aren't available on this system yet.");
+            }
+
+            // Phase 0's measurements. They leave the app with Phase 1.
+            Title { text: @tr("Diagnostics"); }
             Card {
                 VerticalLayout {
                     padding: Theme.margin;

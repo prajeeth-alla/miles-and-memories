@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 9 to 11: the same rules as data_extraction_rules.xml. -->
+<full-backup-content>
+    <include domain="file" path="miles-and-memories.db" requireFlags="clientSideEncryption" />
+    <include domain="file" path="miles-and-memories.db-wal" requireFlags="clientSideEncryption" />
+    <include domain="file" path="miles-and-memories.db" requireFlags="deviceToDeviceTransfer" />
+    <include domain="file" path="miles-and-memories.db-wal" requireFlags="deviceToDeviceTransfer" />
+</full-backup-content>

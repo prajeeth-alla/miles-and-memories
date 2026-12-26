@@ -16,6 +16,7 @@ use mm_map_core::{
 use mm_offline_storage::Storage;
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
+use crate::backup::Purpose;
 use crate::stats::FrameStats;
 use crate::{App, Page, PlaceItem, PointerPhase, RegionItem, Strings};
 
@@ -58,6 +59,7 @@ pub fn run(data_directory: &Path, started: Instant) -> Result<(), Failure> {
     std::fs::create_dir_all(data_directory)?;
     let storage = Storage::open(&data_directory.join("miles-and-memories.db"))?;
     let ui = App::new()?;
+    ui.set_has_backup_files(cfg!(target_os = "android"));
     ui.set_build(build_description().into());
     let strings = ui.global::<Strings>();
     ui.set_startup(strings.invoke_no_measurement());
@@ -88,6 +90,7 @@ pub fn run(data_directory: &Path, started: Instant) -> Result<(), Failure> {
     connect(&ui, &controller);
     crate::trips::connect(&ui, &controller);
     CONTROLLER.set(Some(Rc::clone(&controller)));
+    controller.use_picked_file();
     tracing::info!(elapsed_ms = started.elapsed().as_millis() as u64, "ui ready");
 
     let result = ui.run();
@@ -111,7 +114,7 @@ pub fn trim_memory() {
     with_controller(|controller| controller.with_map(MapEngine::trim_memory));
 }
 
-fn with_controller(action: impl FnOnce(&Rc<Controller>)) {
+pub(crate) fn with_controller(action: impl FnOnce(&Rc<Controller>)) {
     // Clones it out, so that the action may run code that looks it up again.
     if let Some(controller) = CONTROLLER.with_borrow(Clone::clone) {
         action(&controller);
@@ -172,6 +175,8 @@ fn connect(ui: &App, controller: &Rc<Controller>) {
     ui.on_save_place(on!(controller, c, |name| c.report(c.save_place(&name))));
     ui.on_delete_place(on!(controller, c, |id| c.report(c.delete_place(&id))));
     ui.on_show_place(on!(controller, c, |id| c.report(c.show_place(&id))));
+    ui.on_back_up(on!(controller, c, || c.pick_backup(Purpose::Save)));
+    ui.on_restore(on!(controller, c, || c.pick_backup(Purpose::Restore)));
     ui.on_check_server(on!(controller, c, || c.check_server()));
     ui.on_measure(on!(controller, c, || c.measure()));
 }
@@ -384,7 +389,7 @@ impl Controller {
         Ok(())
     }
 
-    fn refresh_places(&self) -> Result<(), Failure> {
+    pub(crate) fn refresh_places(&self) -> Result<(), Failure> {
         let places = self.storage.places()?;
         let items: Vec<_> = places
             .iter()
@@ -504,6 +509,7 @@ pub(crate) fn position_text(at: Coordinate) -> String {
 }
 
 fn build_description() -> String {
-    let kind = if cfg!(debug_assertions) { "debug" } else { "release" };
-    format!("{} ({}) {} {kind}", env!("CARGO_PKG_VERSION"), env!("MM_BUILD_NUMBER"), env!("MM_GIT_SHA"))
+    // Checks that a small build leaves out, such as for overflow.
+    let checked = if cfg!(debug_assertions) { ", checked" } else { "" };
+    format!("{} ({}) {}{checked}", env!("CARGO_PKG_VERSION"), env!("MM_BUILD_NUMBER"), env!("MM_GIT_SHA"))
 }

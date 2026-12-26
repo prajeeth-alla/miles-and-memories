@@ -12,6 +12,7 @@ What exists, phase by phase. A line is here only if it works in the app, not if 
 | 3 | Budget of a trip against what was spent, by category | Emulator |
 | 5 | Expenses: equal, by amount, percent or parts; several payers; tax and tip; edit and delete with history | Emulator |
 | 5 | Balances in each currency, the fewest payments that settle them, and payments, also partial ones | Emulator |
+| 6 | Changing phones: a backup file to save and restore, and Android's encrypted backup | Emulator, with Android's test transport in place of Google's |
 
 People on a trip are names on the phone until there are accounts and invitations.
 

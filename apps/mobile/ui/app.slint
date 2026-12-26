@@ -1,7 +1,7 @@
 import { Theme } from "theme.slint";
 import { HomePage } from "home.slint";
 import { MapPage } from "map.slint";
-import { DiagnosticsPage } from "diagnostics.slint";
+import { SettingsPage } from "settings.slint";
 import { Picker, PickerKind, PickerSheet } from "pickers.slint";
 import { TripFormPage, TripsPage } from "trips.slint";
 import { ActivityFormPage, ExpenseFormPage, MemberFormPage, PaymentFormPage, TripPage } from "trip.slint";
@@ -17,7 +17,7 @@ export {
     PointerPhase, Problem, RegionItem, SplitKind, Strings, TransferItem, TripItem, Trips
 }
 
-export enum Page { home, map, trips, diagnostics }
+export enum Page { home, map, trips, settings }
 
 component NavItem inherits Rectangle {
     in property <string> text;
@@ -82,6 +82,8 @@ export component App inherits Window {
     in-out property <bool> offline;
     in-out property <bool> naming;
     in-out property <bool> downloads-open;
+    in property <bool> has-backup-files;
+    in property <string> backup-news;
     in property <string> build;
     in property <string> startup;
     in property <string> frames;
@@ -103,6 +105,8 @@ export component App inherits Window {
     callback download;
     callback set-downloading(int, bool);
     callback delete-region(int);
+    callback back-up;
+    callback restore;
     callback check-server;
     callback measure;
 
@@ -210,12 +214,16 @@ export component App inherits Window {
                 visible: parent.at > 1 && parent.at < 3;
                 top-inset: root.safe-area-insets.top;
             }
-            DiagnosticsPage {
+            SettingsPage {
                 x: pages.width * 3;
                 width: pages.width;
                 height: 100%;
                 visible: parent.at > 2;
                 top-inset: root.safe-area-insets.top;
+                has-backup-files: root.has-backup-files;
+                backup-news: root.backup-news;
+                back-up => { root.back-up(); }
+                restore => { root.restore(); }
                 build: root.build;
                 startup: root.startup;
                 frames: root.frames;
@@ -261,10 +269,10 @@ export component App inherits Window {
                 clicked => { root.page = Page.trips; }
             }
             NavItem {
-                text: @tr("Diagnostics");
-                icon: @image-url("icons/gauge.svg");
-                current: root.page == Page.diagnostics;
-                clicked => { root.page = Page.diagnostics; }
+                text: @tr("Settings");
+                icon: @image-url("icons/settings.svg");
+                current: root.page == Page.settings;
+                clicked => { root.page = Page.settings; }
             }
         }
     }

@@ -10,6 +10,10 @@ export CARGO_TARGET_DIR="$DERIVED_FILE_DIR/cargo"
 
 if [[ "$CONFIGURATION" == Debug ]]; then profile=preview; else profile=release; fi
 
+# Assigned apart, so that a failure stops the build.
+ICU4X_DATA_DIR="$("$SRCROOT/../../../../scripts/icu-data.sh")"
+export ICU4X_DATA_DIR
+
 executables=()
 for arch in $ARCHS; do
     case "$arch${LLVM_TARGET_TRIPLE_SUFFIX-}" in

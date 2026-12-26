@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and later. Only what people entered: maps are downloaded again.
+     The cloud gets it only if Google can't read it, which takes a screen lock. -->
+<data-extraction-rules>
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
+        <include domain="file" path="miles-and-memories.db" />
+        <include domain="file" path="miles-and-memories.db-wal" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="miles-and-memories.db" />
+        <include domain="file" path="miles-and-memories.db-wal" />
+    </device-transfer>
+</data-extraction-rules>

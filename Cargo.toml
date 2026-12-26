@@ -29,16 +29,51 @@ unsafe_op_in_unsafe_fn = "deny"
 unwrap_used = "warn"
 expect_used = "warn"
 
-# Size first: the map renderer and Skia dominate, and neither is limited by
-# the speed of our own code (docs/phase-0/binary-size.md).
+# Size first (docs/phase-0/binary-size.md). Skia comes compiled, so this is
+# about the interface, the database and what is around them.
 [profile.release]
-opt-level = "s"
+opt-level = "z"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
 
-# Test builds of the app: near release speed and size, in a fraction of the time.
+# The map reads tiles and draws frames in these, so they are compiled for speed
+# as far as size allows.
+[profile.release.package.mln-rs-engine]
+opt-level = "s"
+
+[profile.release.package.mln-rs-gfx]
+opt-level = "s"
+
+[profile.release.package.mln-rs-gl]
+opt-level = "s"
+
+[profile.release.package.mln-rs-vulkan]
+opt-level = "s"
+
+[profile.release.package.mln-rs-builtins]
+opt-level = "s"
+
+[profile.release.package.mln-rs-style]
+opt-level = "s"
+
+[profile.release.package.mln-rs-wire]
+opt-level = "s"
+
+[profile.release.package.earcut]
+opt-level = "s"
+
+[profile.release.package.glam]
+opt-level = "s"
+
+[profile.release.package.geo-index]
+opt-level = "s"
+
+[profile.release.package.i_overlay]
+opt-level = "s"
+
+# Builds while working, near release speed in less time: MM_PROFILE=preview.
 [profile.preview]
 inherits = "release"
 lto = "thin"

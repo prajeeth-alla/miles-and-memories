@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 8 can't promise encryption, so it backs up nothing: this file
+     doesn't exist, and naming one leaves all others out. -->
+<full-backup-content>
+    <include domain="file" path="nothing" />
+</full-backup-content>

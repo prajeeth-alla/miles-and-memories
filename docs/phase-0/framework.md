@@ -20,7 +20,7 @@
 ## Android
 
 - Minimum version 8.0 (API 26), target API 36, `arm64-v8a`. `x86_64` is for emulators.
-- A `NativeActivity` starts the Rust library. There is no Java or Kotlin of our own; Slint brings one small Java class for the keyboard.
+- A `NativeActivity` starts the Rust library. `MainActivity.java`, for the file picker, is the only Java of our own, and there is no Kotlin; Slint brings one small Java class for the keyboard.
 - With the features we use, Slint draws with **OpenGL**, not Vulkan. This matters for the map: see [ADR 4](../adr/0004-map-embedding.md).
 - Known Slint issues that touch us: Back can arrive twice (#15380), no Autofill (#15657), a context leak on Mali GPUs (#14397).
 
