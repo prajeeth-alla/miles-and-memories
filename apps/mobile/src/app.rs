@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use mm_api_client::ApiClient;
-use mm_domain::{BoundingBox, Coordinate, PlaceId, SavedPlace, TripId};
+use mm_domain::{BoundingBox, Coordinate, TripId};
 use mm_map_core::{
     DownloadLimits, Frame, MapConfig, MapEngine, MapNotice, Pinch, Pointer, PointerAction, RegionPlan, RegionProgress,
     SavedRegion,
@@ -20,8 +20,9 @@ use crate::account::AccountState;
 use crate::backup::Purpose;
 use crate::explore::ExploreState;
 use crate::location::LocationState;
+use crate::places::PlacesState;
 use crate::stats::FrameStats;
-use crate::{App, Page, PlaceItem, PointerPhase, RegionItem, Strings};
+use crate::{App, Page, PointerPhase, RegionItem, Strings};
 
 const STYLE_URL: &str = "https://tiles.openfreemap.org/styles/liberty";
 /// Names the app to OpenFreeMap, as its terms ask of offline downloads.
@@ -47,6 +48,7 @@ pub(crate) struct Controller {
     pub(crate) account: AccountState,
     pub(crate) location: LocationState,
     pub(crate) explore: ExploreState,
+    pub(crate) places: PlacesState,
     started: Instant,
     map: RefCell<Option<MapEngine>>,
     map_size: Cell<(u32, u32)>,
@@ -54,7 +56,6 @@ pub(crate) struct Controller {
     view: Cell<Option<(BoundingBox, f64)>>,
     plan: RefCell<Option<RegionPlan>>,
     regions: RefCell<Vec<SavedRegion>>,
-    pressed_at: Cell<Option<Coordinate>>,
     stats: RefCell<FrameStats>,
     seen_first_frame: Cell<bool>,
     problems: slint::Timer,
@@ -84,6 +85,7 @@ pub fn run(data_directory: &Path, started: Instant) -> Result<(), Failure> {
         account: AccountState::default(),
         location: LocationState::default(),
         explore: ExploreState::default(),
+        places: PlacesState::default(),
         started,
         map: RefCell::default(),
         map_size: Cell::default(),
@@ -91,12 +93,12 @@ pub fn run(data_directory: &Path, started: Instant) -> Result<(), Failure> {
         view: Cell::default(),
         plan: RefCell::default(),
         regions: RefCell::default(),
-        pressed_at: Cell::default(),
         stats: RefCell::default(),
         seen_first_frame: Cell::default(),
         problems: slint::Timer::default(),
         measurement: slint::Timer::default(),
     });
+    crate::places::connect(&ui, &controller);
     controller.refresh_places()?;
     controller.refresh_trips()?;
     connect(&ui, &controller);
@@ -193,9 +195,6 @@ fn connect(ui: &App, controller: &Rc<Controller>) {
     ui.on_download(on!(controller, c, || c.download()));
     ui.on_set_downloading(on!(controller, c, |id, active| c.with_map(|map| map.set_downloading(id.into(), active))));
     ui.on_delete_region(on!(controller, c, |id| c.with_map(|map| map.delete_region(id.into()))));
-    ui.on_save_place(on!(controller, c, |name| c.report(c.save_place(&name))));
-    ui.on_delete_place(on!(controller, c, |id| c.report(c.delete_place(&id))));
-    ui.on_show_place(on!(controller, c, |id| c.report(c.show_place(&id))));
     ui.on_back_up(on!(controller, c, || c.pick_backup(Purpose::Save)));
     ui.on_restore(on!(controller, c, || c.pick_backup(Purpose::Restore)));
     ui.on_check_server(on!(controller, c, || c.check_server()));
@@ -243,6 +242,10 @@ impl Controller {
                 ask = self.first_question();
                 self.follow_location();
             }
+        }
+        if page == Page::Saved {
+            // How far they are may have changed.
+            self.report(self.list_places());
         }
         self.update_visibility();
         self.update_location(ask);
@@ -310,9 +313,8 @@ impl Controller {
             };
             let _ = slint::invoke_from_event_loop(move || with_controller(|controller| controller.receive(news)));
         })?;
-        engine.show_places(self.storage.places()?);
         self.map.replace(Some(engine));
-        Ok(())
+        self.dress_map()
     }
 
     fn receive(&self, news: News) {
@@ -334,6 +336,7 @@ impl Controller {
             News::Notice(MapNotice::Tap(tap)) => self.report(self.map_tapped(tap)),
             News::Notice(MapNotice::Viewport { bounds, zoom }) => {
                 self.view.set(Some((bounds, zoom)));
+                self.view_moved(bounds);
                 if self.ui.upgrade().is_some_and(|ui| ui.get_downloads_open()) {
                     self.plan_download();
                 }
@@ -408,62 +411,10 @@ impl Controller {
 
     // MARK: Places
 
-    pub(crate) fn name_place(&self, at: Coordinate) {
-        self.pressed_at.set(Some(at));
-        self.with_ui(|ui| ui.set_naming(true));
-    }
-
-    fn save_place(&self, name: &str) -> Result<(), Failure> {
-        let Some(at) = self.pressed_at.get() else {
-            return Ok(());
-        };
-        let place = SavedPlace::new(name, at, now_ms())?;
-        self.storage.save_place(&place)?;
-        self.with_ui(|ui| ui.set_naming(false));
-        self.refresh_places()?;
-        self.place_changed(place.id, Some(&place));
-        Ok(())
-    }
-
-    fn delete_place(&self, id: &str) -> Result<(), Failure> {
-        let id: PlaceId = id.parse()?;
-        self.storage.delete_place(id)?;
-        self.refresh_places()?;
-        self.place_changed(id, None);
-        Ok(())
-    }
-
-    fn show_place(&self, id: &str) -> Result<(), Failure> {
-        let id: PlaceId = id.parse()?;
-        if let Some(place) = self.storage.places()?.into_iter().find(|place| place.id == id) {
-            self.go_to_map()?;
-            self.open_saved(place);
-        }
-        Ok(())
-    }
-
     pub(crate) fn show_on_map(&self, at: Coordinate) -> Result<(), Failure> {
         self.go_to_map()?;
         self.stop_following();
         self.with_map(|map| map.fly_to(at, 13.0));
-        Ok(())
-    }
-
-    pub(crate) fn refresh_places(&self) -> Result<(), Failure> {
-        let places = self.storage.places()?;
-        let items: Vec<_> = places
-            .iter()
-            .map(|place| PlaceItem {
-                id: place.id.to_string().into(),
-                name: place.name.as_str().into(),
-                position: position_text(place.position).into(),
-            })
-            .collect();
-        self.with_ui(|ui| {
-            ui.set_storage(ui.global::<Strings>().invoke_place_count(items.len() as i32));
-            ui.set_places(ModelRc::new(VecModel::from(items)));
-        });
-        self.with_map(|map| map.show_places(places));
         Ok(())
     }
 

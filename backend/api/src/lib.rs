@@ -2,6 +2,7 @@
 //! them without a socket.
 
 mod auth;
+mod limit;
 mod mail;
 
 use std::sync::Arc;
@@ -13,6 +14,7 @@ use axum::{Json, Router};
 use mm_domain::ServiceStatus;
 use sqlx::PgPool;
 
+pub use limit::{Limits, limited};
 pub use mail::Mailer;
 
 /// What the handlers share.

@@ -20,7 +20,6 @@ export component MapPage inherits Rectangle {
     in property <bool> following;
     in-out property <LocationTrouble> location-trouble;
     in-out property <bool> offline;
-    in-out property <bool> naming;
     in-out property <bool> downloads-open;
 
     callback pointer(int, PointerPhase, length, length);
@@ -32,7 +31,6 @@ export component MapPage inherits Rectangle {
     callback download;
     callback set-downloading(int, bool);
     callback delete-region(int);
-    callback save-place(string);
     callback locate;
     callback open-location-settings;
 
@@ -109,7 +107,7 @@ export component MapPage inherits Rectangle {
     }
 
     if root.problem != "" || root.offline || root.locating: Rectangle {
-        y: root.top-inset + 132px;
+        y: root.top-inset + 174px;
         x: 16px;
         width: min(root.width - 32px, chip.preferred-width);
         height: chip.preferred-height;
@@ -261,58 +259,5 @@ export component MapPage inherits Rectangle {
         }
         Button { text: @tr("Open the phone's settings"); clicked => { root.open-location-settings(); } }
         Button { quiet: true; text: @tr("Not now"); clicked => { root.location-trouble = LocationTrouble.none; } }
-    }
-
-    naming-sheet := Sheet {
-        width: 100%;
-        height: 100%;
-        open: root.naming;
-        bottom-inset: max(root.bottom-inset, root.system-inset) + Theme.margin;
-        dismissed => { root.naming = false; }
-
-        Title { text: @tr("Save this place"); }
-        Rectangle {
-            height: Theme.touch;
-            border-radius: 14px;
-            border-width: name.has-focus ? 2px : 1px;
-            border-color: name.has-focus ? Theme.ink : Theme.line;
-            background: Theme.paper;
-            HorizontalLayout {
-                padding-left: 14px;
-                padding-right: 14px;
-                name := TextInput {
-                    font-size: 1rem;
-                    color: Theme.ink;
-                    single-line: true;
-                    vertical-alignment: center;
-                    accessible-role: text-input;
-                    accessible-label: @tr("Name of the place");
-                    accepted => { save.clicked(); }
-                    // What is still hidden gets no focus.
-                    property <bool> shown: root.naming && naming-sheet.visible;
-                    changed shown => {
-                        if (self.shown) {
-                            self.text = "";
-                            self.focus();
-                        } else {
-                            self.clear-focus();
-                        }
-                    }
-                }
-            }
-            if name.text == "": HorizontalLayout {
-                padding-left: 14px;
-                Caption { text: @tr("Name of the place"); vertical-alignment: center; }
-            }
-        }
-        save := Button {
-            text: @tr("Save");
-            enabled: name.text != "";
-            clicked => {
-                if (name.text != "") {
-                    root.save-place(name.text);
-                }
-            }
-        }
     }
 }

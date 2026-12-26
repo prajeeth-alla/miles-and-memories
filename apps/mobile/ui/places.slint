@@ -1,0 +1,288 @@
+// The saved places, sorted, and the form that sorts them.
+import { Motion, Theme } from "theme.slint";
+import { Backdrop, Button, Caption, Card, IconButton, Label, Section, Sheet, Title } from "components.slint";
+import { Grouping, PlaceItem, Places, RegionItem } from "models.slint";
+import { Chip, ChipRow, Field, FormPage } from "forms.slint";
+import { KindBadge, Kinds } from "kinds.slint";
+import { Strings } from "strings.slint";
+
+// A kind to filter by, with how many there are.
+component KindChip inherits Rectangle {
+    in property <int> kind;
+    in property <int> count;
+    in property <bool> chosen;
+    callback clicked;
+    height: 40px;
+    min-width: row.preferred-width;
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: root.chosen ? Kinds.all[root.kind].color : Theme.line;
+    background: root.chosen ? Kinds.all[root.kind].color : Theme.surface;
+    animate background { duration: Theme.smooth; }
+    accessible-role: checkbox;
+    accessible-checkable: true;
+    accessible-checked: root.chosen;
+    accessible-label: Kinds.all[root.kind].many + ", " + root.count;
+    accessible-action-default => { root.clicked(); }
+    row := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 14px;
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: Kinds.all[root.kind].icon;
+                width: 20px;
+                height: 20px;
+                colorize: root.chosen ? white : Kinds.all[root.kind].color;
+            }
+        }
+        Text {
+            text: Kinds.all[root.kind].many + "  " + root.count;
+            color: root.chosen ? white : Theme.ink;
+            font-size: 0.92rem;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea { y: -4px; height: parent.height + 8px; clicked => { root.clicked(); } }
+}
+
+component PlaceRow inherits Rectangle {
+    in property <PlaceItem> place;
+    in property <bool> line;
+    height: max(68px, row.preferred-height);
+    accessible-role: button;
+    accessible-label: @tr("Show {} on the map", root.place.name);
+    accessible-action-default => { Places.show(root.place.id); }
+    Rectangle {
+        border-radius: Theme.radius;
+        background: Theme.tile;
+        opacity: touch.pressed ? 1 : 0;
+        animate opacity { duration: Theme.quick; }
+    }
+    if root.line: Rectangle { x: 68px; y: 0; width: parent.width - 68px; height: 1px; background: Theme.line; }
+    touch := TouchArea { clicked => { Places.show(root.place.id); } }
+    row := HorizontalLayout {
+        padding: 10px;
+        padding-left: 14px;
+        padding-right: 4px;
+        spacing: 10px;
+        VerticalLayout { alignment: center; KindBadge { kind: root.place.kind; } }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Label { text: root.place.name; font-weight: 600; wrap: no-wrap; overflow: elide; }
+            Caption { text: root.place.detail; wrap: no-wrap; overflow: elide; }
+        }
+        if root.place.distance != "": Caption { text: root.place.distance; vertical-alignment: center; wrap: no-wrap; }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: root.place.favourite ? @image-url("icons/star-full.svg") : @image-url("icons/star.svg");
+                tint: root.place.favourite ? #d97706 : Theme.ink-soft;
+                label: root.place.favourite ? @tr("No longer a favourite: {}", root.place.name) : @tr("Make {} a favourite", root.place.name);
+                clicked => { Places.toggle-favourite(root.place.id); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: @image-url("icons/edit.svg");
+                tint: Theme.ink-soft;
+                label: @tr("Edit {}", root.place.name);
+                clicked => { Places.edit(root.place.id); }
+            }
+        }
+    }
+}
+
+export component SavedPage inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    in property <[RegionItem]> regions;
+    callback open-map;
+    callback open-downloads;
+
+    Backdrop { width: 100%; height: 100%; }
+
+    Flickable {
+        content-width: self.width;
+        content-height: page.preferred-height;
+        page := VerticalLayout {
+            width: parent.width;
+            alignment: start;
+            padding: Theme.margin;
+            padding-top: root.top-inset + Theme.margin;
+            padding-bottom: root.bottom-inset + Theme.margin;
+            spacing: 14px;
+
+            Title { text: @tr("Saved"); font-size: 1.7rem; }
+            if Places.total == 0: Card {
+                VerticalLayout {
+                    padding: Theme.margin;
+                    spacing: Theme.gap;
+                    Label { text: @tr("Your map is waiting for its first pin."); font-weight: 600; }
+                    Caption { text: @tr("Search for a place, tap one on the map, or press and hold anywhere. Each gets the icon of its kind, and stays on this phone, with or without a connection."); }
+                    Button {
+                        text: @tr("Open the map");
+                        icon: @image-url("icons/map.svg");
+                        clicked => { root.open-map(); }
+                    }
+                }
+            }
+            if Places.total > 0: Field {
+                hint: @tr("Find in your places");
+                text <=> Places.query;
+                edited => { Places.refresh(); }
+            }
+            if Places.counts.length > 1: ChipRow {
+                for count in Places.counts: KindChip {
+                    kind: count.kind;
+                    count: count.count;
+                    chosen: Places.filter == count.kind;
+                    clicked => {
+                        Places.filter = Places.filter == count.kind ? -1 : count.kind;
+                        Places.refresh();
+                    }
+                }
+            }
+            if Places.total > 1: ChipRow {
+                Chip {
+                    text: @tr("By kind");
+                    chosen: Places.grouping == Grouping.kind;
+                    clicked => { Places.group(Grouping.kind); }
+                }
+                Chip {
+                    text: @tr("By list");
+                    chosen: Places.grouping == Grouping.list;
+                    clicked => { Places.group(Grouping.list); }
+                }
+                Chip {
+                    text: @tr("Nearest");
+                    chosen: Places.grouping == Grouping.near;
+                    clicked => { Places.group(Grouping.near); }
+                }
+                Chip {
+                    text: @tr("Newest");
+                    chosen: Places.grouping == Grouping.new;
+                    clicked => { Places.group(Grouping.new); }
+                }
+            }
+            if Places.total > 0 && Places.groups.length == 0: Caption { text: @tr("None of your places fits."); }
+            if Places.grouping == Grouping.near && !Places.knows-location: Caption {
+                text: @tr("Sorted from the middle of the map, because the phone's position isn't known.");
+            }
+            for group in Places.groups: VerticalLayout {
+                spacing: 8px;
+                if group.title != "": Section { text: group.title; }
+                Card {
+                    VerticalLayout {
+                        for place[index] in group.places: PlaceRow { place: place; line: index > 0; }
+                    }
+                }
+            }
+
+            Section { text: @tr("Offline maps"); }
+            for region in root.regions: Card {
+                VerticalLayout {
+                    padding: 16px;
+                    Label { text: region.name; font-weight: 600; }
+                    Caption { text: region.status; }
+                }
+            }
+            Button {
+                quiet: true;
+                text: @tr("Manage and download maps");
+                icon: @image-url("icons/download.svg");
+                clicked => { root.open-downloads(); }
+            }
+        }
+    }
+}
+
+export component PlaceFormPage inherits FormPage {
+    title: Places.form.id == "" ? @tr("Save this place") : @tr("Edit the place");
+    problem: Strings.problem(Places.problem);
+    cancelled => { Places.form-open = false; }
+    saved => { Places.save(); }
+
+    Field {
+        label: @tr("Name");
+        hint: @tr("Our hotel, the best dosa…");
+        first: Places.form.id == "";
+        text <=> Places.form.name;
+        edited => { Places.name-typed(); }
+    }
+    Caption { text: Places.form.detail; }
+    VerticalLayout {
+        spacing: 6px;
+        Caption { text: @tr("What is it?"); }
+        for row in 4: HorizontalLayout {
+            spacing: 6px;
+            for column in 4: choice := Rectangle {
+                property <int> kind: row * 4 + column;
+                property <bool> chosen: Places.form.kind == self.kind;
+                horizontal-stretch: 1;
+                min-width: 0;
+                preferred-width: 0;
+                height: 72px;
+                border-radius: 14px;
+                border-width: self.chosen ? 2px : 1px;
+                border-color: self.chosen ? Kinds.all[self.kind].color : Theme.line;
+                background: Theme.surface;
+                accessible-role: radio-button;
+                accessible-checkable: true;
+                accessible-checked: self.chosen;
+                accessible-label: Kinds.all[self.kind].name;
+                accessible-action-default => { Places.pick-kind(self.kind); }
+                transform-scale: pick.pressed ? 0.94 : 1;
+                animate transform-scale { duration: Theme.smooth; easing: Theme.spring; }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 4px;
+                    HorizontalLayout {
+                        alignment: center;
+                        KindBadge { size: 34px; kind: choice.kind; strong: choice.chosen; }
+                    }
+                    Text {
+                        text: Kinds.all[choice.kind].name;
+                        horizontal-alignment: center;
+                        font-size: 0.76rem;
+                        font-weight: choice.chosen ? 700 : 500;
+                        color: Theme.ink;
+                        overflow: elide;
+                    }
+                }
+                pick := TouchArea { clicked => { Places.pick-kind(choice.kind); } }
+            }
+        }
+    }
+    Field {
+        label: @tr("List (optional)");
+        hint: @tr("Goa trip, Date ideas, Want to go…");
+        text <=> Places.form.list;
+    }
+    if Places.lists.length > 0: ChipRow {
+        for list in Places.lists: Chip {
+            text: list;
+            chosen: Places.form.list == list;
+            clicked => { Places.form.list = Places.form.list == list ? "" : list; }
+        }
+    }
+    ChipRow {
+        Chip {
+            text: Places.form.favourite ? @tr("★ Favourite") : @tr("☆ Favourite");
+            chosen: Places.form.favourite;
+            clicked => { Places.form.favourite = !Places.form.favourite; }
+        }
+    }
+    if Places.form.id != "": Button {
+        quiet: true;
+        text: Places.deleting ? @tr("Tap again to delete it") : @tr("Delete this place");
+        icon: @image-url("icons/trash.svg");
+        clicked => {
+            if (Places.deleting) { Places.delete(); } else { Places.deleting = true; }
+        }
+    }
+}

@@ -24,6 +24,7 @@ What you need first is in [docs/setup.md](docs/setup.md).
 | `crates/expense-engine` | Splits expenses and settles debts, in whole minor units. No I/O |
 | `crates/map-core` | The map: rendering, gestures, offline areas |
 | `crates/offline-storage` | The device's SQLite database and its migrations |
+| `deploy` | The server, its database and `https` on one machine |
 | `crates/geo-client` | Finds places and routes with services on OpenStreetMap |
 | `crates/api-client` | The app's side of the server's API |
 

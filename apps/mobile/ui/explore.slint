@@ -2,7 +2,8 @@
 // between two.
 import { Motion, Theme } from "theme.slint";
 import { Button, Caption, Glass, IconButton, Label, Tile } from "components.slint";
-import { Explore, ExploreTrouble, Panel, SearchFor, SpotItem, TravelMode } from "models.slint";
+import { Explore, ExploreTrouble, Panel, Scope, SearchFor, SpotItem, TravelMode } from "models.slint";
+import { Kinds, KindBadge } from "kinds.slint";
 import { Strings } from "strings.slint";
 
 component Spot inherits Rectangle {
@@ -31,18 +32,14 @@ component Spot inherits Rectangle {
         spacing: 12px;
         VerticalLayout {
             alignment: center;
-            Rectangle {
+            if root.item.here: Rectangle {
                 width: 40px;
                 height: 40px;
-                border-radius: 20px;
-                background: root.item.saved ? Theme.accent-soft : #1b1c1f0d;
-                Image {
-                    source: root.item.here ? @image-url("icons/locate.svg")
-                        : root.item.saved ? @image-url("icons/bookmark.svg") : @image-url("icons/pin.svg");
-                    width: 22px;
-                    colorize: root.item.saved ? Theme.accent : Theme.ink;
-                }
+                border-radius: 12px;
+                background: #2563eb1f;
+                Image { source: @image-url("icons/locate.svg"); width: 22px; colorize: #2563eb; }
             }
+            if !root.item.here: KindBadge { size: 40px; kind: root.item.kind; strong: root.item.saved; }
         }
         VerticalLayout {
             alignment: center;
@@ -60,13 +57,15 @@ component Pill inherits Rectangle {
     in property <image> icon;
     in property <bool> chosen;
     in property <bool> glass;
+    in property <color> tint: Theme.ink;
+    in property <color> fill: Theme.accent;
     callback clicked;
     height: 40px;
     min-width: inside.preferred-width;
     border-radius: 20px;
     border-width: 1px;
-    border-color: root.chosen ? Theme.accent : root.glass ? Theme.glass-line : Theme.line;
-    background: root.chosen ? Theme.accent : root.glass ? Theme.glass : Theme.surface;
+    border-color: root.chosen ? root.fill : root.glass ? Theme.glass-line : Theme.line;
+    background: root.chosen ? root.fill : root.glass ? Theme.glass : Theme.surface;
     backdrop-blur: root.glass && !root.chosen ? Theme.frost : 0px;
     animate background, border-color { duration: Theme.smooth; }
     transform-scale: touch.pressed ? 0.95 : 1;
@@ -83,7 +82,9 @@ component Pill inherits Rectangle {
         if root.icon.width > 0: Image {
             source: root.icon;
             width: 20px;
-            colorize: root.chosen ? white : Theme.ink;
+            height: 20px;
+            y: 10px;
+            colorize: root.chosen ? white : root.tint;
         }
         Text {
             text: root.text;
@@ -104,7 +105,7 @@ component Pill inherits Rectangle {
 export component SearchBar inherits Rectangle {
     in property <length> top-inset;
     in property <bool> active;
-    height: root.top-inset + 124px;
+    height: root.top-inset + 170px;
     property <float> shown: root.active ? 1 : 0;
     animate shown { duration: Theme.smooth; easing: Theme.glide; }
     visible: self.shown > 0;
@@ -151,12 +152,28 @@ export component SearchBar inherits Rectangle {
             padding-left: 16px;
             padding-right: 16px;
             spacing: 8px;
-            for kind[index] in Strings.kinds: Pill {
+            for kind in Kinds.around: Pill {
                 glass: true;
-                text: kind;
-                clicked => { Explore.around(index); }
+                text: Kinds.all[kind].many;
+                icon: Kinds.all[kind].icon;
+                tint: Kinds.all[kind].color;
+                fill: Kinds.all[kind].color;
+                chosen: Explore.around-kind == kind;
+                clicked => {
+                    if (self.chosen) { Explore.close-finds(); } else { Explore.around(kind); }
+                }
             }
         }
+    }
+    if Explore.moved && Explore.panel == Panel.finds && root.active: Pill {
+        x: (root.width - self.width) / 2;
+        y: root.top-inset + 126px;
+        width: self.min-width;
+        glass: true;
+        text: @tr("Search this area");
+        icon: @image-url("icons/refresh.svg");
+        tint: Theme.accent;
+        clicked => { Explore.around-again(); }
     }
 }
 
@@ -230,9 +247,75 @@ export component SearchPage inherits Rectangle {
             }
         }
     }
+    filters := VerticalLayout {
+        x: 0;
+        y: bar.y + bar.height + 6px;
+        width: root.width;
+        height: self.preferred-height;
+        opacity: root.shown;
+        Flickable {
+            height: 48px;
+            content-width: max(self.width, kinds.preferred-width);
+            content-height: self.height;
+            kinds := HorizontalLayout {
+                alignment: start;
+                padding: 4px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+                for kind in Kinds.around: Pill {
+                    text: Kinds.all[kind].many;
+                    icon: Kinds.all[kind].icon;
+                    tint: Kinds.all[kind].color;
+                    fill: Kinds.all[kind].color;
+                    chosen: Explore.filter == kind;
+                    clicked => {
+                        Explore.filter = self.chosen ? -1 : kind;
+                        Explore.filters-changed();
+                    }
+                }
+            }
+        }
+        Flickable {
+            height: 48px;
+            content-width: max(self.width, scopes.preferred-width);
+            content-height: self.height;
+            scopes := HorizontalLayout {
+                alignment: start;
+                padding: 4px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+                Pill {
+                    text: @tr("Anywhere");
+                    fill: Theme.ink;
+                    chosen: Explore.scope == Scope.anywhere;
+                    clicked => { Explore.scope = Scope.anywhere; Explore.filters-changed(); }
+                }
+                Pill {
+                    text: @tr("On this map");
+                    fill: Theme.ink;
+                    chosen: Explore.scope == Scope.map;
+                    clicked => { Explore.scope = Scope.map; Explore.filters-changed(); }
+                }
+                if Explore.knows-location: Pill {
+                    text: @tr("Within 5 km");
+                    fill: Theme.ink;
+                    chosen: Explore.scope == Scope.near-me;
+                    clicked => { Explore.scope = Scope.near-me; Explore.filters-changed(); }
+                }
+                Pill {
+                    text: Explore.nearest ? @tr("Nearest first ✓") : @tr("Nearest first");
+                    fill: Theme.ink;
+                    chosen: Explore.nearest;
+                    clicked => { Explore.nearest = !Explore.nearest; Explore.filters-changed(); }
+                }
+            }
+        }
+    }
     Flickable {
         x: 0;
-        y: bar.y + bar.height + 8px;
+        y: filters.y + filters.height + 4px;
         width: root.width;
         height: root.height - self.y - root.bottom-inset;
         opacity: root.shown;
@@ -248,7 +331,7 @@ export component SearchPage inherits Rectangle {
                 order: index;
                 clicked => { Explore.choose(index); }
             }
-            if Explore.query != "": VerticalLayout {
+            if Explore.query != "" || Explore.filter >= 0: VerticalLayout {
                 padding: 10px;
                 spacing: 10px;
                 if Explore.trouble != ExploreTrouble.none: Label {
@@ -257,7 +340,7 @@ export component SearchPage inherits Rectangle {
                     font-weight: 600;
                 }
                 Button {
-                    text: Explore.busy ? @tr("Searching…") : @tr("Search the world");
+                    text: Explore.busy ? @tr("Searching…") : Explore.scope == Scope.anywhere ? @tr("Search the world") : @tr("Search here");
                     icon: @image-url("icons/search.svg");
                     enabled: !Explore.busy;
                     clicked => { Explore.submit(); }
@@ -295,6 +378,11 @@ export component PlaceDrawer inherits Drawer {
         padding: Theme.margin;
         spacing: 14px;
         HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                alignment: start;
+                KindBadge { size: 48px; kind: Explore.place.kind; strong: Explore.place.saved; }
+            }
             VerticalLayout {
                 horizontal-stretch: 1;
                 spacing: 2px;
@@ -326,9 +414,9 @@ export component PlaceDrawer inherits Drawer {
             Button {
                 horizontal-stretch: 1;
                 quiet: true;
-                text: Explore.place.saved ? @tr("Remove") : @tr("Save");
-                icon: @image-url("icons/bookmark.svg");
-                clicked => { Explore.toggle-saved(); }
+                text: Explore.place.saved ? @tr("Edit") : @tr("Save");
+                icon: Explore.place.saved ? @image-url("icons/edit.svg") : @image-url("icons/bookmark.svg");
+                clicked => { Explore.keep(); }
             }
         }
     }
@@ -350,7 +438,9 @@ export component FindsDrawer inherits Drawer {
             HorizontalLayout {
                 padding-left: 10px;
                 Label {
-                    text: Explore.busy ? @tr("Searching…") : @tr("In this area");
+                    text: Explore.busy ? @tr("Searching…")
+                        : Explore.around-kind < 0 ? @tr("In this area")
+                        : Kinds.all[Explore.around-kind].many + " · " + Explore.finds.length;
                     font-weight: 700;
                     vertical-alignment: center;
                     horizontal-stretch: 1;

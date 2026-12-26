@@ -31,10 +31,8 @@ export global Strings {
     public pure function your-location() -> string { @tr("Your location") }
     public pure function dropped-pin() -> string { @tr("Dropped pin") }
     public pure function saved-place() -> string { @tr("Saved place") }
-    // In the order of the search's kinds.
-    out property <[string]> kinds: [
-        @tr("Restaurants"), @tr("Cafés"), @tr("Hotels"), @tr("Fuel"), @tr("Pharmacies"), @tr("ATMs"),
-    ];
+    public pure function favourites() -> string { @tr("Favourites") }
+    public pure function no-list() -> string { @tr("Not on a list") }
     public pure function explore-trouble(trouble: ExploreTrouble) -> string {
         trouble == ExploreTrouble.unreachable ? @tr("No connection to the search. Saved places still work.")
         : trouble == ExploreTrouble.busy ? @tr("The search is busy. Try again in a minute.")

@@ -19,14 +19,16 @@ use mln_rs::mln_engine::storage::offline::{
     OfflineRegionDefinition, OfflineRegionDownloadState, OfflineRegionObserver, OfflineRegionStatus,
     OfflineTilePyramidRegionDefinition,
 };
+use mln_rs::mln_style::bitmap::PremultipliedImage;
 use mln_rs::mln_style::feature::Value;
 use mln_rs::mln_style::geo::{LatLng, LatLngBounds, WrapMode};
+use mln_rs::mln_style::image::{ImageStretches, StyleImage};
 use mln_rs::mln_style::size::Size;
 use mln_rs::{
     BuiltinSourcesExt, Context, ContextOptions, DemandMode, FrameDisposition, GeoJsonSourceOptions, LogicalExtent, Map,
     MapOptions, MapTarget, NetworkMode, RenderedQueryGeometry, RenderedQueryOptions, parse_geojson, set_network_mode,
 };
-use mm_domain::{BoundingBox, Coordinate, SavedPlace};
+use mm_domain::{BoundingBox, Coordinate, PlaceKind};
 
 use crate::region::{DownloadLimits, RegionPlan, RegionProgress, SavedRegion};
 
@@ -108,8 +110,33 @@ pub struct Tap {
     pub at: Coordinate,
     /// How far a finger reaches there.
     pub metres: f64,
-    /// The name on the map that it touched, and what bears it.
-    pub label: Option<(String, Coordinate)>,
+    /// The place whose name on the map it touched.
+    pub label: Option<Label>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Label {
+    pub name: String,
+    pub at: Coordinate,
+    pub kind: PlaceKind,
+}
+
+/// A picture for markers, with premultiplied RGBA pixels.
+#[derive(Clone, Debug)]
+pub struct MarkerImage {
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+    /// Its pixels per logical pixel.
+    pub scale: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Marker {
+    pub at: Coordinate,
+    /// The name of its picture.
+    pub image: String,
 }
 
 /// The way between two places, to draw.
@@ -163,11 +190,12 @@ enum Command {
     Resize { size: (u32, u32), scale: f64 },
     FlyTo(Coordinate, f64),
     CenterOn(Coordinate),
-    Places(Vec<SavedPlace>),
+    MarkerImages(Vec<MarkerImage>),
+    Places(Vec<Marker>),
     Location(Option<Location>),
     Route(Option<DrawnRoute>),
-    Finds(Vec<Coordinate>),
-    Focus(Option<Coordinate>),
+    Finds(Vec<Marker>),
+    Focus(Option<Marker>),
     Fit(Vec<Coordinate>, Margins),
     Offline(bool),
     Download(RegionPlan),
@@ -261,12 +289,12 @@ impl MapEngine {
     }
 
     /// Marks what a search found.
-    pub fn show_finds(&self, places: Vec<Coordinate>) {
+    pub fn show_finds(&self, places: Vec<Marker>) {
         self.send(Command::Finds(places));
     }
 
     /// Marks the one place that the app is showing.
-    pub fn show_focus(&self, place: Option<Coordinate>) {
+    pub fn show_focus(&self, place: Option<Marker>) {
         self.send(Command::Focus(place));
     }
 
@@ -275,7 +303,12 @@ impl MapEngine {
         self.send(Command::Fit(places, margins));
     }
 
-    pub fn show_places(&self, places: Vec<SavedPlace>) {
+    /// The pictures that markers name. Call it before showing any.
+    pub fn set_marker_images(&self, images: Vec<MarkerImage>) {
+        self.send(Command::MarkerImages(images));
+    }
+
+    pub fn show_places(&self, places: Vec<Marker>) {
         self.send(Command::Places(places));
     }
 
@@ -322,11 +355,12 @@ struct Worker {
     notify: Notify,
     style_url: String,
     started: Instant,
-    places: Vec<SavedPlace>,
+    images: Vec<MarkerImage>,
+    places: Vec<Marker>,
     location: Option<Location>,
     route: Option<DrawnRoute>,
-    finds: Vec<Coordinate>,
-    focus: Option<Coordinate>,
+    finds: Vec<Marker>,
+    focus: Option<Marker>,
     style_loaded: bool,
     visible: bool,
     /// The app is still showing the last frame.
@@ -363,6 +397,7 @@ impl Worker {
             notify,
             style_url: config.style_url,
             started: Instant::now(),
+            images: Vec::new(),
             places: Vec::new(),
             location: None,
             route: None,
@@ -491,6 +526,10 @@ impl Worker {
                 self.draw_focus()?;
             }
             Command::Fit(places, margins) => self.fit(&places, margins)?,
+            Command::MarkerImages(images) => {
+                self.images = images;
+                self.add_images()?;
+            }
             Command::Places(places) => {
                 self.places = places;
                 self.draw_places()?;
@@ -601,7 +640,7 @@ impl Worker {
 
     /// The place whose name or sign is drawn there. Streets have no one point
     /// to go to, so they don't count.
-    fn label_at(&mut self, position: &ScreenCoordinate) -> Option<(String, Coordinate)> {
+    fn label_at(&mut self, position: &ScreenCoordinate) -> Option<Label> {
         let half = REACH / 2.0;
         let around = RenderedQueryGeometry::Box {
             min: ScreenCoordinate::new(position.x - half, position.y - half),
@@ -618,7 +657,17 @@ impl Worker {
                 Some(Value::String(name)) if !name.is_empty() => Some(name.clone()),
                 _ => None,
             })?;
-            Some((name, Coordinate::new(point.y(), point.x()).ok()?))
+            let tag = |key: &str| match feature.properties.get(key) {
+                Some(Value::String(tag)) => tag.as_str(),
+                _ => "",
+            };
+            let kind = PlaceKind::from_tags(&[tag("subclass"), tag("class")]);
+            let at = Coordinate::new(point.y(), point.x()).ok()?;
+            Some(Label {
+                name,
+                at,
+                kind: if feature.source_layer == "aerodrome_label" { PlaceKind::Transport } else { kind },
+            })
         })
     }
 
@@ -677,11 +726,26 @@ impl Worker {
 
     /// Everything of the app's own, the lowest first.
     fn draw_all(&mut self) -> Result<(), Failure> {
+        self.add_images()?;
         self.draw_route()?;
         self.draw_places()?;
         self.draw_finds()?;
         self.draw_location()?;
         self.draw_focus()
+    }
+
+    fn add_images(&mut self) -> Result<(), Failure> {
+        if !self.style_loaded {
+            return Ok(());
+        }
+        for MarkerImage { name, width, height, pixels, scale } in &self.images {
+            let picture = PremultipliedImage::from_slice(Size::new(*width, *height), pixels)?;
+            let none = ImageStretches::default;
+            let mut image = StyleImage::new(name.clone(), picture, *scale, false, none(), none(), None, None, None)?;
+            image.keep_unused = true;
+            self.recognizer.camera_mut().set_style_image(image)?;
+        }
+        Ok(())
     }
 
     fn draw_route(&mut self) -> Result<(), Failure> {
@@ -725,36 +789,23 @@ impl Worker {
     }
 
     fn draw_finds(&mut self) -> Result<(), Failure> {
-        let features: Vec<_> = self.finds.iter().copied().map(point_feature).collect();
-        self.draw_features(FINDS, &features, &[dot_layer("mm-finds-dot", FINDS, 7.0, "#12161C")])
+        let features: Vec<_> = self.finds.iter().map(marker_feature).collect();
+        self.draw_features(FINDS, &features, &[marker_layer("mm-finds-marker", FINDS, 0.85)])
     }
 
     fn draw_focus(&mut self) -> Result<(), Failure> {
-        let features: Vec<_> = self.focus.map(point_feature).into_iter().collect();
+        let features: Vec<_> = self.focus.as_ref().map(marker_feature).into_iter().collect();
         let halo = serde_json::json!({
             "id": "mm-focus-halo", "type": "circle", "source": FOCUS,
-            "paint": { "circle-radius": 22, "circle-color": "#D81F26", "circle-opacity": 0.2 },
+            "paint": { "circle-radius": 28, "circle-color": "#D81F26", "circle-opacity": 0.2 },
         });
-        self.draw_features(FOCUS, &features, &[halo, dot_layer("mm-focus-dot", FOCUS, 10.0, "#D81F26")])
+        self.draw_features(FOCUS, &features, &[halo, marker_layer("mm-focus-marker", FOCUS, 1.25)])
     }
 
     /// Draws the saved places over the style, whose own layers they need.
     fn draw_places(&mut self) -> Result<(), Failure> {
-        let features: Vec<_> = self
-            .places
-            .iter()
-            .map(|place| {
-                serde_json::json!({
-                    "type": "Feature",
-                    "geometry": {
-                        "type": "Point",
-                        "coordinates": [place.position.longitude(), place.position.latitude()],
-                    },
-                    "properties": { "name": place.name },
-                })
-            })
-            .collect();
-        self.draw_features(PLACES, &features, &[dot_layer("mm-places-dot", PLACES, 8.0, "#F59E0B")])
+        let features: Vec<_> = self.places.iter().map(marker_feature).collect();
+        self.draw_features(PLACES, &features, &[marker_layer("mm-places-marker", PLACES, 1.0)])
     }
 
     fn draw_location(&mut self) -> Result<(), Failure> {
@@ -863,19 +914,20 @@ fn progress(id: i64, status: OfflineRegionStatus) -> RegionProgress {
     }
 }
 
-fn point_feature(at: Coordinate) -> serde_json::Value {
+fn marker_feature(marker: &Marker) -> serde_json::Value {
     serde_json::json!({
-        "type": "Feature", "properties": {},
-        "geometry": { "type": "Point", "coordinates": [at.longitude(), at.latitude()] },
+        "type": "Feature", "properties": { "image": marker.image },
+        "geometry": { "type": "Point", "coordinates": [marker.at.longitude(), marker.at.latitude()] },
     })
 }
 
-fn dot_layer(id: &str, source: &str, radius: f64, color: &str) -> serde_json::Value {
+fn marker_layer(id: &str, source: &str, size: f64) -> serde_json::Value {
     serde_json::json!({
-        "id": id, "type": "circle", "source": source,
-        "paint": {
-            "circle-radius": radius, "circle-color": color,
-            "circle-stroke-width": 3, "circle-stroke-color": "#FFFFFF",
+        "id": id, "type": "symbol", "source": source,
+        "layout": {
+            "icon-image": ["get", "image"], "icon-size": size,
+            // All of them, also where they are close together.
+            "icon-allow-overlap": true, "icon-ignore-placement": true,
         },
     })
 }

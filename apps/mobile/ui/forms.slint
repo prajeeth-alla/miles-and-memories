@@ -23,6 +23,11 @@ export component Field inherits VerticalLayout {
     in property <string> label;
     in property <string> hint;
     in property <InputType> input-type: InputType.text;
+    // The first to be typed in when it appears.
+    in property <bool> first;
+    init => {
+        if (root.first) { input.focus(); }
+    }
     in-out property <string> text <=> input.text;
     callback edited(string);
     callback accepted;

@@ -67,6 +67,35 @@ impl BoundingBox {
     }
 
     #[must_use]
+    pub fn contains(self, at: Coordinate) -> bool {
+        let (west, east) = (self.south_west.longitude, self.north_east.longitude);
+        let across = if west > east {
+            at.longitude >= west || at.longitude <= east
+        } else {
+            (west..=east).contains(&at.longitude)
+        };
+        across && (self.south_west.latitude..=self.north_east.latitude).contains(&at.latitude)
+    }
+
+    /// The box around a circle.
+    #[must_use]
+    pub fn around(center: Coordinate, metres: f64) -> Self {
+        let north = metres / 111_195.0;
+        let east = (north / center.latitude.to_radians().cos().max(0.01)).min(179.0);
+        let wrap = |longitude: f64| (longitude + 180.0).rem_euclid(360.0) - 180.0;
+        Self {
+            south_west: Coordinate {
+                latitude: (center.latitude - north).max(-90.0),
+                longitude: wrap(center.longitude - east),
+            },
+            north_east: Coordinate {
+                latitude: (center.latitude + north).min(90.0),
+                longitude: wrap(center.longitude + east),
+            },
+        }
+    }
+
+    #[must_use]
     pub fn center(self) -> Coordinate {
         let (south_west, north_east) = (self.south_west, self.north_east);
         let width = (north_east.longitude - south_west.longitude).rem_euclid(360.0);
@@ -107,6 +136,9 @@ mod tests {
         let at = |latitude, longitude| Coordinate::new(latitude, longitude).unwrap();
         let fiji = BoundingBox::new(at(-20.0, 177.0), at(-16.0, -179.0)).unwrap();
         assert_eq!(fiji.center(), at(-18.0, 179.0));
+        assert!(fiji.contains(at(-17.0, 179.9)) && fiji.contains(at(-17.0, -179.5)) && !fiji.contains(at(-17.0, 0.0)));
+        let around = BoundingBox::around(at(60.0, 179.99), 5_000.0);
+        assert!(around.contains(at(60.04, -179.95)) && !around.contains(at(60.05, 179.99)));
         assert_eq!(BoundingBox::new(at(10.0, 20.0), at(30.0, 40.0)).unwrap().center(), at(20.0, 30.0));
     }
 

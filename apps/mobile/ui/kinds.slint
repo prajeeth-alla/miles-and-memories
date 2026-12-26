@@ -1,0 +1,51 @@
+// What places are, each with its icon and color. The order is that of
+// PlaceKind::ALL in crates/domain. The map draws its markers from these too.
+import { Theme } from "theme.slint";
+
+export struct KindLook {
+    name: string,
+    many: string,
+    icon: image,
+    // White on it has 4.5:1.
+    color: color,
+}
+
+export global Kinds {
+    out property <[KindLook]> all: [
+        { name: @tr("Kind of place" => "Home"), many: @tr("Kinds of places" => "Home"), icon: @image-url("icons/kinds/home.svg"), color: #1d4ed8 },
+        { name: @tr("Kind of place" => "Work"), many: @tr("Kinds of places" => "Work"), icon: @image-url("icons/kinds/work.svg"), color: #475569 },
+        { name: @tr("Kind of place" => "Hotel"), many: @tr("Kinds of places" => "Hotels"), icon: @image-url("icons/kinds/stay.svg"), color: #7c3aed },
+        { name: @tr("Kind of place" => "Food"), many: @tr("Kinds of places" => "Restaurants"), icon: @image-url("icons/kinds/food.svg"), color: #c2410c },
+        { name: @tr("Kind of place" => "Café"), many: @tr("Kinds of places" => "Cafés"), icon: @image-url("icons/kinds/cafe.svg"), color: #92400e },
+        { name: @tr("Kind of place" => "Bar"), many: @tr("Kinds of places" => "Bars"), icon: @image-url("icons/kinds/drinks.svg"), color: #9f1239 },
+        { name: @tr("Kind of place" => "Sight"), many: @tr("Kinds of places" => "Sights"), icon: @image-url("icons/kinds/sight.svg"), color: #be185d },
+        { name: @tr("Kind of place" => "Worship"), many: @tr("Kinds of places" => "Temples & churches"), icon: @image-url("icons/kinds/worship.svg"), color: #b45309 },
+        { name: @tr("Kind of place" => "Nature"), many: @tr("Kinds of places" => "Parks & nature"), icon: @image-url("icons/kinds/nature.svg"), color: #15803d },
+        { name: @tr("Kind of place" => "Beach"), many: @tr("Kinds of places" => "Beaches"), icon: @image-url("icons/kinds/beach.svg"), color: #0e7490 },
+        { name: @tr("Kind of place" => "Shop"), many: @tr("Kinds of places" => "Shops"), icon: @image-url("icons/kinds/shop.svg"), color: #a21caf },
+        { name: @tr("Kind of place" => "Transport"), many: @tr("Kinds of places" => "Transport"), icon: @image-url("icons/kinds/transport.svg"), color: #0369a1 },
+        { name: @tr("Kind of place" => "Fuel"), many: @tr("Kinds of places" => "Fuel"), icon: @image-url("icons/kinds/fuel.svg"), color: #4d7c0f },
+        { name: @tr("Kind of place" => "Health"), many: @tr("Kinds of places" => "Health"), icon: @image-url("icons/kinds/health.svg"), color: #dc2626 },
+        { name: @tr("Kind of place" => "Money"), many: @tr("Kinds of places" => "ATMs & banks"), icon: @image-url("icons/kinds/money.svg"), color: #047857 },
+        { name: @tr("Kind of place" => "Pin"), many: @tr("Kinds of places" => "Other"), icon: @image-url("icons/kinds/other.svg"), color: #d81f26 },
+    ];
+    // Those that a search can look for around, the most wanted first.
+    out property <[int]> around: [3, 4, 2, 6, 9, 10, 7, 8, 5, 12, 14, 13, 11];
+}
+
+export component KindBadge inherits Rectangle {
+    in property <int> kind;
+    in property <bool> strong;
+    in property <length> size: 44px;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size * 0.3;
+    background: root.strong ? Kinds.all[root.kind].color : Kinds.all[root.kind].color.with-alpha(0.12);
+    animate background { duration: Theme.smooth; }
+    Image {
+        source: Kinds.all[root.kind].icon;
+        width: root.size * 0.56;
+        height: self.width;
+        colorize: root.strong ? white : Kinds.all[root.kind].color;
+    }
+}

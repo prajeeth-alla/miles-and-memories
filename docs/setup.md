@@ -53,6 +53,7 @@ The debug app has its own ID and installs beside a release.
 | `MM_SEARCH_URL`, `MM_ROUTE_URL` | Photon and OSRM servers. Without them the public ones, which are [for few people only](adr/0008-search-and-routes.md) |
 | `MM_BUILD_NUMBER` | Android's version code |
 | `MM_API_ADDRESS` | Where the server listens, `127.0.0.1:8080` unless set |
+| `MM_BEHIND_PROXY` | `1` if a proxy in front of the server writes `X-Forwarded-For`. The limit by connection reads it then |
 | `DATABASE_URL` | The server's PostgreSQL |
 | `MM_MAIL` | `log`, or the mail server: `smtps://user:password@host` |
 | `MM_MAIL_FROM` | The sender: `Miles & Memories <trips@example.com>`. Not needed with `log` |

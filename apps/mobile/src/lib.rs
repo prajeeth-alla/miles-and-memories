@@ -8,6 +8,8 @@ mod app;
 mod backup;
 mod explore;
 mod location;
+mod markers;
+mod places;
 mod stats;
 mod trips;
 mod vault;

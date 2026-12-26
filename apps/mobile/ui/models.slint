@@ -1,9 +1,55 @@
 import { Date, Time } from "std-widgets.slint";
 
+export enum Problem {
+    none, name, your-name, too-long, dates, currency, amount, times, outside-trip, plans-outside, estimates,
+    nobody, shares, percent, payers, same-person, failed
+}
+
 export struct PlaceItem {
     id: string,
     name: string,
     position: string,
+    // A position in Kinds.all.
+    kind: int,
+    // Its list and its address, or where it is.
+    detail: string,
+    distance: string,
+    favourite: bool,
+}
+
+export enum Grouping { kind, list, near, new }
+
+export struct KindCount { kind: int, count: int }
+
+export struct PlaceGroup { title: string, places: [PlaceItem] }
+
+export struct PlaceForm { id: string, name: string, detail: string, kind: int, list: string, favourite: bool }
+
+export global Places {
+    in property <int> total;
+    in property <[PlaceGroup]> groups;
+    in property <[KindCount]> counts;
+    in property <[string]> lists;
+    in property <bool> knows-location;
+    in-out property <string> query;
+    // The kind to show, or -1 for all.
+    in-out property <int> filter: -1;
+    in property <Grouping> grouping;
+
+    in-out property <bool> form-open;
+    in-out property <PlaceForm> form;
+    in-out property <Problem> problem;
+    in-out property <bool> deleting;
+
+    callback refresh;
+    callback group(Grouping);
+    callback show(string);
+    callback edit(string);
+    callback toggle-favourite(string);
+    callback name-typed;
+    callback pick-kind(int);
+    callback save;
+    callback delete;
 }
 
 export struct RegionItem {
@@ -20,11 +66,6 @@ export enum PointerPhase { down, move, up, cancel }
 export enum Form { none, trip, activity, expense, member, payment }
 
 // Why a form can't be saved. The words are in strings.slint.
-export enum Problem {
-    none, name, your-name, too-long, dates, currency, amount, times, outside-trip, plans-outside, estimates,
-    nobody, shares, percent, payers, same-person, failed
-}
-
 export enum SplitKind { equal, amounts, percent, ratio }
 
 export struct TripItem {
@@ -221,6 +262,9 @@ export enum Panel { none, place, finds, route }
 // Which place a search is for.
 export enum SearchFor { place, start, end }
 
+// Where a search looks.
+export enum Scope { anywhere, map, near-me }
+
 export enum TravelMode { drive, cycle, walk }
 
 export enum ExploreTrouble { none, unreachable, busy, nothing, no-route }
@@ -230,6 +274,7 @@ export struct SpotItem {
     detail: string,
     // From the phone, if it is known where that is.
     distance: string,
+    kind: int,
     saved: bool,
     // The phone's own position.
     here: bool,
@@ -243,9 +288,18 @@ export global Explore {
     in property <bool> busy;
     in-out property <ExploreTrouble> trouble;
     in property <[SpotItem]> results;
+    // The kind to look for, or -1 for all.
+    in-out property <int> filter: -1;
+    in-out property <Scope> scope;
+    in-out property <bool> nearest;
+    in property <bool> knows-location;
 
     in-out property <Panel> panel;
     in property <[SpotItem]> finds;
+    // The kind that is shown around, or -1.
+    in property <int> around-kind: -1;
+    // The map is no longer where they were looked for.
+    in property <bool> moved;
     in property <SpotItem> place;
 
     in-out property <TravelMode> mode;
@@ -261,10 +315,14 @@ export global Explore {
     callback typed;
     callback submit;
     callback choose(int);
+    callback filters-changed;
     callback around(int);
+    callback around-again;
     callback choose-find(int);
     callback close;
-    callback toggle-saved;
+    callback close-finds;
+    // Saves the place, or opens what was saved.
+    callback keep;
     // From here to the place on the card, or to one that is still to be found.
     callback directions;
     callback swap;

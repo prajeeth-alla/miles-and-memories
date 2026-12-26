@@ -16,7 +16,7 @@ pub use account::{Account, CodeRequest, CodeSent, Email, EmailError, Refusal, Re
 pub use geo::{BoundingBox, Coordinate, GeoError};
 pub use id::{AccountId, ActivityId, ExpenseId, MemberId, PaymentId, PlaceId, TripId};
 pub use money::{Currency, MoneyError};
-pub use place::{PlaceError, SavedPlace};
+pub use place::{PlaceError, PlaceKind, SavedPlace};
 pub use service::ServiceStatus;
 pub use spending::{Category, Expense, ExpenseError, Payment, ledger, spent};
 pub use trip::{Activity, Conflict, Member, Phase, Role, Trip, TripError, conflicts, name};

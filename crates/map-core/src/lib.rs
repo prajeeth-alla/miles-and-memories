@@ -8,8 +8,8 @@ mod engine;
 mod region;
 
 pub use engine::{
-    DrawnRoute, Frame, FrameTimings, Location, MapConfig, MapEngine, MapNotice, Margins, Pinch, Pointer, PointerAction,
-    Tap,
+    DrawnRoute, Frame, FrameTimings, Label, Location, MapConfig, MapEngine, MapNotice, Margins, Marker, MarkerImage,
+    Pinch, Pointer, PointerAction, Tap,
 };
 pub use region::{DownloadLimits, RegionError, RegionEstimate, RegionPlan, RegionProgress, SavedRegion};
 

@@ -34,4 +34,4 @@ The workflow builds an unsigned app and starts it in a simulator. An iPhone need
 
 ## Server
 
-`backend/api/Dockerfile` makes the image, and CI starts it. **There is no deployment yet**, because there is nothing to host. Development, staging and production will be separate environments with their own secrets, and production will need an approval.
+`backend/api/Dockerfile` makes the image, and CI starts it. `deploy/` runs it on one machine: [how](deploy.md). **Nothing is hosted yet.** Development, staging and production will be separate environments with their own secrets, and production will need an approval.

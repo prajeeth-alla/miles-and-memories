@@ -1,5 +1,6 @@
 import { Motion, Theme } from "theme.slint";
-import { SavedPage } from "saved.slint";
+import { PlaceFormPage, SavedPage } from "places.slint";
+import { KindLook, Kinds } from "kinds.slint";
 import { MapPage } from "map.slint";
 import { SettingsPage } from "settings.slint";
 import { Picker, PickerKind, PickerSheet } from "pickers.slint";
@@ -8,14 +9,14 @@ import { ActivityFormPage, ExpenseFormPage, MemberFormPage, PaymentFormPage, Tri
 import { CodePage, EmailPage } from "account.slint";
 import { Button, Glass, Label, Sheet, Title } from "components.slint";
 import {
-    Accounts, AccountProblem, AccountStep, Explore, ExploreTrouble, LocationTrouble, Panel, SearchFor, SpotItem, TravelMode, ActivityItem, BalanceItem, BudgetItem, DayItem, ExpenseItem, Form, MemberItem, PaymentItem, PersonRow, PlaceItem,
+    Accounts, AccountProblem, AccountStep, Explore, ExploreTrouble, Grouping, KindCount, LocationTrouble, Panel, PlaceForm, PlaceGroup, Places, Scope, SearchFor, SpotItem, TravelMode, ActivityItem, BalanceItem, BudgetItem, DayItem, ExpenseItem, Form, MemberItem, PaymentItem, PersonRow, PlaceItem,
     PointerPhase, Problem, RegionItem, SplitKind, TransferItem, TripItem, Trips
 } from "models.slint";
 
 import { Strings } from "strings.slint";
 
 export {
-    Accounts, AccountProblem, AccountStep, Explore, ExploreTrouble, LocationTrouble, Panel, SearchFor, SpotItem, TravelMode, Motion, ActivityItem, BalanceItem, BudgetItem, DayItem, ExpenseItem, Form, MemberItem, PaymentItem, PersonRow, PlaceItem,
+    Accounts, AccountProblem, AccountStep, Explore, ExploreTrouble, Grouping, KindCount, LocationTrouble, Panel, PlaceForm, PlaceGroup, Places, Scope, SearchFor, SpotItem, TravelMode, KindLook, Kinds, Motion, ActivityItem, BalanceItem, BudgetItem, DayItem, ExpenseItem, Form, MemberItem, PaymentItem, PersonRow, PlaceItem,
     PointerPhase, Problem, RegionItem, SplitKind, Strings, TransferItem, TripItem, Trips
 }
 
@@ -74,7 +75,6 @@ export component App inherits Window {
     in-out property <bool> following;
     in-out property <LocationTrouble> location-trouble;
     in-out property <bool> offline;
-    in-out property <bool> naming;
     in-out property <bool> downloads-open;
     in property <bool> has-backup-files;
     in property <string> backup-news;
@@ -86,9 +86,6 @@ export component App inherits Window {
     in property <bool> server-configured;
 
     callback page-changed(Page);
-    callback show-place(string);
-    callback delete-place(string);
-    callback save-place(string);
     callback map-pointer(int, PointerPhase, length, length);
     callback map-pinch(length, length, length, length, float, angle);
     callback map-pinch-end;
@@ -112,6 +109,8 @@ export component App inherits Window {
     function back() -> bool {
         if (Picker.kind != PickerKind.none) {
             Picker.kind = PickerKind.none;
+        } else if (Places.form-open) {
+            Places.form-open = false;
         } else if (Trips.form != Form.none) {
             Trips.form = Form.none;
         } else if (trip-page.deleting) {
@@ -125,8 +124,6 @@ export component App inherits Window {
             Explore.searching = false;
         } else if (root.location-trouble != LocationTrouble.none) {
             root.location-trouble = LocationTrouble.none;
-        } else if (root.naming) {
-            root.naming = false;
         } else if (root.downloads-open) {
             root.downloads-open = false;
         } else if (root.page != Page.map) {
@@ -147,9 +144,9 @@ export component App inherits Window {
     changed searching => {
         if (!self.searching) { keys.focus(); }
     }
-    property <bool> naming-place: root.naming;
-    changed naming-place => {
-        if (!self.naming-place) { keys.focus(); }
+    property <bool> place-form: Places.form-open;
+    changed place-form => {
+        if (!self.place-form) { keys.focus(); }
     }
     property <PickerKind> picker: Picker.kind;
     // The keyboard makes room for the picker.
@@ -204,7 +201,6 @@ export component App inherits Window {
                 locate => { root.locate(); }
                 open-location-settings => { root.open-location-settings(); }
                 offline <=> root.offline;
-                naming <=> root.naming;
                 downloads-open <=> root.downloads-open;
                 pointer(id, phase, x, y) => { root.map-pointer(id, phase, x, y); }
                 pinch(x, y, dx, dy, scale, turn) => { root.map-pinch(x, y, dx, dy, scale, turn); }
@@ -215,7 +211,6 @@ export component App inherits Window {
                 download => { root.download(); }
                 set-downloading(id, active) => { root.set-downloading(id, active); }
                 delete-region(id) => { root.delete-region(id); }
-                save-place(name) => { root.save-place(name); }
             }
             TripsPage {
                 x: pages.width;
@@ -232,7 +227,6 @@ export component App inherits Window {
                 visible: parent.at > 1 && parent.at < 3;
                 top-inset: root.safe-area-insets.top;
                 bottom-inset: root.nav-height;
-                places: root.places;
                 regions: root.regions;
                 open-map => { root.page = Page.map; }
                 open-downloads => {
@@ -240,8 +234,6 @@ export component App inherits Window {
                     root.downloads-open = true;
                     root.downloads-opened();
                 }
-                show-place(id) => { root.show-place(id); }
-                delete-place(id) => { root.delete-place(id); }
             }
             SettingsPage {
                 x: pages.width * 3;
@@ -338,6 +330,7 @@ export component App inherits Window {
     if Trips.form == Form.expense: ExpenseFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
     if Trips.form == Form.member: MemberFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
     if Trips.form == Form.payment: PaymentFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
+    if Places.form-open: PlaceFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
     if Accounts.step == AccountStep.email: EmailPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
     if Accounts.step == AccountStep.code: CodePage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
     Sheet {

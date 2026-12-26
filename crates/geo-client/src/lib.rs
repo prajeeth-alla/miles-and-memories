@@ -12,7 +12,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 pub use route::{Route, TravelMode};
-pub use search::{FoundPlace, Kind, Query};
+pub use search::{FoundPlace, Query};
 
 /// The public servers allow one request a second.
 const PAUSE: Duration = Duration::from_millis(1100);

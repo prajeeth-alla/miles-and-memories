@@ -23,6 +23,10 @@ const MIGRATIONS: &[&str] = &[
     ) STRICT;
     CREATE INDEX saved_places_by_creation ON saved_places (created_at_ms DESC, id DESC);",
     include_str!("migrations/2-trips.sql"),
+    "ALTER TABLE saved_places ADD COLUMN kind TEXT NOT NULL DEFAULT 'other';
+    ALTER TABLE saved_places ADD COLUMN favourite INTEGER NOT NULL DEFAULT 0 CHECK (favourite IN (0, 1));
+    ALTER TABLE saved_places ADD COLUMN list TEXT NOT NULL DEFAULT '';
+    ALTER TABLE saved_places ADD COLUMN address TEXT NOT NULL DEFAULT '';",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -65,15 +69,21 @@ impl Storage {
 
     pub fn save_place(&self, place: &SavedPlace) -> Result<(), StorageError> {
         self.connection.execute(
-            "INSERT INTO saved_places (id, name, latitude, longitude, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO saved_places (id, name, latitude, longitude, created_at_ms, kind, favourite, list, address)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT (id) DO UPDATE SET name = excluded.name, latitude = excluded.latitude,
-                 longitude = excluded.longitude",
+                 longitude = excluded.longitude, kind = excluded.kind, favourite = excluded.favourite,
+                 list = excluded.list, address = excluded.address",
             params![
                 place.id.to_string(),
                 place.name,
                 place.position.latitude(),
                 place.position.longitude(),
-                place.created_at_ms
+                place.created_at_ms,
+                place.kind.key(),
+                place.favourite,
+                place.list,
+                place.address
             ],
         )?;
         Ok(())
@@ -87,7 +97,7 @@ impl Storage {
     /// Newest first.
     pub fn places(&self) -> Result<Vec<SavedPlace>, StorageError> {
         let mut statement = self.connection.prepare_cached(
-            "SELECT id, name, latitude, longitude, created_at_ms FROM saved_places
+            "SELECT id, name, latitude, longitude, created_at_ms, kind, favourite, list, address FROM saved_places
              ORDER BY created_at_ms DESC, id DESC",
         )?;
         let mut rows = statement.query([])?;
@@ -100,6 +110,10 @@ impl Storage {
                 position: Coordinate::new(row.get(2)?, row.get(3)?)
                     .map_err(|error| StorageError::Corrupt(error.to_string()))?,
                 created_at_ms: row.get(4)?,
+                kind: mm_domain::PlaceKind::from_key(&row.get::<_, String>(5)?),
+                favourite: row.get(6)?,
+                list: row.get(7)?,
+                address: row.get(8)?,
             });
         }
         Ok(places)
@@ -127,6 +141,29 @@ mod tests {
 
     fn place(name: &str, at: i64) -> SavedPlace {
         SavedPlace::new(name, Coordinate::new(17.3616, 78.4747).unwrap(), at).unwrap()
+    }
+
+    #[test]
+    fn a_place_from_before_kinds_can_get_one() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(MIGRATIONS[0]).unwrap();
+        connection.execute_batch(MIGRATIONS[1]).unwrap();
+        connection.pragma_update(None, "user_version", 2).unwrap();
+        let old = place("Fort", 1);
+        let values = params![old.id.to_string(), old.position.latitude(), old.position.longitude()];
+        connection.execute("INSERT INTO saved_places VALUES (?1, 'Fort', ?2, ?3, 1)", values).unwrap();
+        migrate(&mut connection).unwrap();
+        let storage = Storage { connection };
+        assert_eq!(storage.places().unwrap(), std::slice::from_ref(&old));
+        let sorted = SavedPlace {
+            kind: mm_domain::PlaceKind::Sight,
+            favourite: true,
+            list: "Goa".into(),
+            address: "Candolim".into(),
+            ..old
+        };
+        storage.save_place(&sorted).unwrap();
+        assert_eq!(storage.places().unwrap(), [sorted]);
     }
 
     #[test]

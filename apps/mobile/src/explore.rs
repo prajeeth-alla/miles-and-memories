@@ -5,32 +5,40 @@
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
-use mm_domain::{BoundingBox, Coordinate, PlaceId, SavedPlace};
-use mm_geo_client::{FoundPlace, GeoClient, GeoClientError, Kind, Query, Route, TravelMode as Mode};
-use mm_map_core::{DrawnRoute, Margins, Tap};
+use mm_domain::{BoundingBox, Coordinate, PlaceId, PlaceKind, SavedPlace};
+use mm_geo_client::{FoundPlace, GeoClient, GeoClientError, Query, Route, TravelMode as Mode};
+use mm_map_core::{DrawnRoute, Margins, Marker, Tap};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::app::{Controller, Failure, USER_AGENT, now_ms, on, position_text, with_controller};
-use crate::{App, Explore, ExploreTrouble, Page, Panel, SearchFor, SpotItem, Strings, TravelMode};
+use crate::markers::{found_marker, kind_at, kind_index, marker};
+use crate::{App, Explore, ExploreTrouble, Page, Panel, Scope, SearchFor, SpotItem, Strings, TravelMode};
 
 /// Closer than this the view says what "near" means. Further out it is a whole
 /// country, or the world.
 const REGION: f64 = 6.0;
 /// So many routes stay at hand, to change between ways of travel.
 const ROUTES: usize = 12;
+/// What the filter "Within 5 km" means.
+const NEAR_ME: f64 = 5_000.0;
+/// Closer than this, two places with one name are the same.
+const SAME: f64 = 60.0;
 
 #[derive(Clone, Debug, PartialEq)]
-struct Spot {
-    name: String,
-    detail: String,
-    at: Coordinate,
+pub(crate) struct Spot {
+    pub(crate) name: String,
+    /// Empty if it isn't known.
+    pub(crate) address: String,
+    list: String,
+    pub(crate) at: Coordinate,
+    pub(crate) kind: PlaceKind,
     area: Option<BoundingBox>,
     saved: Option<PlaceId>,
-    kind: SpotKind,
+    origin: Origin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SpotKind {
+enum Origin {
     Named,
     /// Pressed on the map. It gets a name when it is saved.
     Pin,
@@ -39,19 +47,53 @@ enum SpotKind {
 }
 
 impl Spot {
-    fn named(name: String, detail: String, at: Coordinate) -> Self {
-        Self { name, detail, at, area: None, saved: None, kind: SpotKind::Named }
+    fn named(name: String, at: Coordinate) -> Self {
+        Self {
+            name,
+            address: String::new(),
+            list: String::new(),
+            at,
+            kind: PlaceKind::Other,
+            area: None,
+            saved: None,
+            origin: Origin::Named,
+        }
     }
 
-    fn saved(place: SavedPlace, strings: &Strings<'_>) -> Self {
-        let detail = strings.invoke_saved_place().into();
-        Self { saved: Some(place.id), ..Self::named(place.name, detail, place.position) }
+    fn detail(&self) -> String {
+        if self.origin == Origin::Here { String::new() } else { place_detail(&self.list, &self.address, self.at) }
+    }
+
+    fn marker(&self) -> Option<Marker> {
+        // The blue dot is there already.
+        (self.origin != Origin::Here).then(|| marker(self.kind, self.at))
+    }
+}
+
+impl From<SavedPlace> for Spot {
+    fn from(place: SavedPlace) -> Self {
+        Self {
+            saved: Some(place.id),
+            kind: place.kind,
+            address: place.address,
+            list: place.list,
+            ..Self::named(place.name, place.position)
+        }
     }
 }
 
 impl From<FoundPlace> for Spot {
     fn from(place: FoundPlace) -> Self {
-        Self { area: place.area, ..Self::named(place.name, place.address, place.at) }
+        Self { area: place.area, kind: place.kind, address: place.address, ..Self::named(place.name, place.at) }
+    }
+}
+
+/// The list that a place is on and its address, or its position.
+pub(crate) fn place_detail(list: &str, address: &str, at: Coordinate) -> String {
+    match (list, address) {
+        ("", "") => position_text(at),
+        ("", one) | (one, "") => one.into(),
+        (list, address) => format!("{list} · {address}"),
     }
 }
 
@@ -70,6 +112,10 @@ pub(crate) struct ExploreState {
     start: RefCell<Option<Spot>>,
     end: RefCell<Option<Spot>>,
     routes: RefCell<Vec<KnownRoute>>,
+    /// What was looked for around, and where.
+    around: Cell<Option<(PlaceKind, BoundingBox)>>,
+    /// The words that were last sent, so that a filter asks again for them.
+    sent: RefCell<Option<String>>,
     /// Counts the questions, so that a late answer to an old one is dropped.
     search: Cell<u64>,
     route: Cell<u64>,
@@ -85,6 +131,8 @@ impl Default for ExploreState {
             start: RefCell::default(),
             end: RefCell::default(),
             routes: RefCell::default(),
+            around: Cell::default(),
+            sent: RefCell::default(),
             search: Cell::default(),
             route: Cell::default(),
         }
@@ -97,10 +145,17 @@ pub(crate) fn connect(ui: &App, controller: &std::rc::Rc<Controller>) {
     explore.on_typed(on!(controller, c, || c.report(c.typed())));
     explore.on_submit(on!(controller, c, || c.search_world()));
     explore.on_choose(on!(controller, c, |index| c.choose(index)));
-    explore.on_around(on!(controller, c, |index| c.around(index)));
+    explore.on_filters_changed(on!(controller, c, || c.report(c.filters_changed())));
+    explore.on_around(on!(controller, c, |kind| c.around(kind_at(kind))));
+    explore.on_around_again(on!(controller, c, || {
+        if let Some((kind, _)) = c.explore.around.get() {
+            c.around(kind);
+        }
+    }));
+    explore.on_close_finds(on!(controller, c, || c.close_finds()));
     explore.on_choose_find(on!(controller, c, |index| c.choose_find(index)));
     explore.on_close(on!(controller, c, || c.close_panel()));
-    explore.on_toggle_saved(on!(controller, c, || c.report(c.toggle_saved())));
+    explore.on_keep(on!(controller, c, || c.report(c.keep())));
     explore.on_directions(on!(controller, c, || c.directions()));
     explore.on_swap(on!(controller, c, || c.swap_ends()));
     explore.on_set_mode(on!(controller, c, |mode| c.set_mode(mode)));
@@ -120,8 +175,13 @@ impl Controller {
             let explore = ui.global::<Explore>();
             explore.set_search_for(wanted);
             explore.set_query("".into());
+            explore.set_filter(-1);
+            explore.set_knows_location(self.last_location().is_some());
+            // A limit from last time would hide what is looked for now.
+            explore.set_scope(Scope::Anywhere);
             explore.set_searching(true);
         });
+        self.explore.sent.take();
         self.typed()
     }
 
@@ -136,49 +196,124 @@ impl Controller {
             explore.set_trouble(ExploreTrouble::None);
             let query = explore.get_query();
             let mut results = Vec::new();
-            if query.trim().is_empty() && explore.get_search_for() != SearchFor::Place {
+            let kind = self.wanted_kind();
+            if query.trim().is_empty() && kind.is_none() && explore.get_search_for() != SearchFor::Place {
                 results.extend(self.here(&strings));
             }
-            let matching = places.into_iter().filter(|place| matches(&place.name, &query));
-            results.extend(matching.map(|place| Spot::saved(place, &strings)));
+            let area = self.wanted_area();
+            let fits = |place: &SavedPlace| {
+                kind.is_none_or(|kind| kind == place.kind)
+                    && area.is_none_or(|area| area.contains(place.position))
+                    && matches(&format!("{} {} {}", place.name, place.address, place.list), &query)
+            };
+            results.extend(places.into_iter().filter(fits).map(Spot::from));
             self.show_results(ui, results);
         });
         Ok(())
     }
 
+    fn wanted_kind(&self) -> Option<PlaceKind> {
+        let filter = self.ui.upgrade()?.global::<Explore>().get_filter();
+        (filter >= 0).then(|| kind_at(filter))
+    }
+
+    fn wanted_area(&self) -> Option<BoundingBox> {
+        match self.ui.upgrade()?.global::<Explore>().get_scope() {
+            Scope::Anywhere => None,
+            Scope::Map => self.view().map(|(bounds, _)| bounds),
+            Scope::NearMe => self.last_location().map(|at| BoundingBox::around(at, NEAR_ME)),
+        }
+    }
+
+    /// Asks the service again only for what was asked for with a button: these
+    /// words before, or a kind now.
+    fn filters_changed(&self) -> Result<(), Failure> {
+        self.typed()?;
+        let query = self.ui.upgrade().map(|ui| ui.global::<Explore>().get_query().trim().to_owned());
+        let query = query.unwrap_or_default();
+        let again = self.explore.sent.borrow().as_deref() == Some(query.as_str());
+        if (query.is_empty() && self.wanted_kind().is_some()) || (again && !query.is_empty()) {
+            self.search_world();
+        }
+        Ok(())
+    }
+
     fn here(&self, strings: &Strings<'_>) -> Option<Spot> {
         let at = self.last_location()?;
-        let name = strings.invoke_your_location().into();
-        Some(Spot { kind: SpotKind::Here, ..Spot::named(name, String::new(), at) })
+        Some(Spot { origin: Origin::Here, ..Spot::named(strings.invoke_your_location().into(), at) })
     }
 
     fn search_world(&self) {
-        let text = self.ui.upgrade().map(|ui| ui.global::<Explore>().get_query().trim().to_owned());
-        let Some(text) = text.filter(|text| !text.is_empty()) else { return };
-        let near = self.view().filter(|(_, zoom)| *zoom >= REGION).map(|(bounds, _)| bounds.center());
-        self.ask(Query::Text { text, near }, Self::show_found);
+        let Some(ui) = self.ui.upgrade() else { return };
+        let text = ui.global::<Explore>().get_query().trim().to_owned();
+        let kind = self.wanted_kind();
+        if text.is_empty() && kind.is_none() {
+            return;
+        }
+        let near = match self.view().filter(|(_, zoom)| *zoom >= REGION) {
+            Some((bounds, _)) => Some(bounds.center()),
+            None => self.last_location(),
+        };
+        self.explore.sent.replace(Some(text.clone()));
+        self.ask(Query { text, kind, area: self.wanted_area(), near }, Self::show_found);
     }
 
     fn show_found(&self, found: Vec<Spot>) {
         self.with_ui(|ui| {
             let mut results: Vec<_> =
                 self.explore.results.borrow().iter().filter(|spot| spot.saved.is_some()).cloned().collect();
-            results.extend(found);
+            let new: Vec<_> = found.into_iter().filter(|spot| !results.contains(spot)).collect();
+            results.extend(new);
             self.show_results(ui, results);
         });
     }
 
-    fn around(&self, index: i32) {
-        let kind = usize::try_from(index).ok().and_then(|index| Kind::ALL.get(index));
-        let (Some(kind), Some((area, _))) = (kind, self.view()) else { return };
+    fn around(&self, kind: PlaceKind) {
+        let Some((area, _)) = self.view() else { return };
         self.stop_following();
         self.explore.place.take();
+        self.explore.around.set(Some((kind, area)));
+        self.with_ui(|ui| {
+            ui.global::<Explore>().set_around_kind(kind_index(kind));
+            ui.global::<Explore>().set_moved(false);
+        });
         self.show_finds(Vec::new());
         self.show_panel(Panel::Finds);
-        self.ask(Query::Around { kind: *kind, area }, |controller, found| {
+        self.ask(Query { kind: Some(kind), area: Some(area), ..Query::default() }, |controller, mut found| {
+            controller.nearest_first(&mut found);
             controller.show_finds(found);
-            controller.show_panel(Panel::Finds);
         });
+    }
+
+    /// By the distance that the list shows. Where the phone is unknown it shows
+    /// none, and the middle of the map counts.
+    fn nearest_first(&self, spots: &mut [Spot]) {
+        if let Some(from) = self.last_location().or_else(|| self.view().map(|(bounds, _)| bounds.center())) {
+            spots.sort_by(|a, b| from.metres_to(a.at).total_cmp(&from.metres_to(b.at)));
+        }
+    }
+
+    pub(crate) fn view_moved(&self, bounds: BoundingBox) {
+        let Some((_, area)) = self.explore.around.get() else { return };
+        let reach = |area: BoundingBox| area.center().metres_to(area.north_east);
+        let (before, now) = (reach(area), reach(bounds));
+        let moved =
+            area.center().metres_to(bounds.center()) > before * 0.35 || now > before * 1.6 || now < before / 1.6;
+        self.with_ui(|ui| ui.global::<Explore>().set_moved(moved));
+    }
+
+    fn close_finds(&self) {
+        self.explore.place.take();
+        self.explore.around.take();
+        self.explore.search.set(self.explore.search.get() + 1);
+        self.with_ui(|ui| {
+            let explore = ui.global::<Explore>();
+            explore.set_busy(false);
+            explore.set_moved(false);
+            explore.set_around_kind(-1);
+        });
+        self.show_finds(Vec::new());
+        self.show_panel(Panel::None);
     }
 
     /// Asks the search service. Its answer counts unless something newer was
@@ -210,20 +345,32 @@ impl Controller {
                         ui.global::<Explore>().set_busy(false);
                         ui.global::<Explore>().set_trouble(trouble);
                     });
-                    then(controller, found.into_iter().map(Spot::from).collect());
+                    then(controller, controller.recognise(found));
                 });
             });
         });
     }
 
-    fn show_results(&self, ui: &App, results: Vec<Spot>) {
+    /// What was found, and in place of what is saved already the saved one.
+    fn recognise(&self, found: Vec<FoundPlace>) -> Vec<Spot> {
+        let saved = self.storage.places().unwrap_or_default();
+        let known = |spot: &Spot| {
+            saved.iter().find(|place| place.name == spot.name && place.position.metres_to(spot.at) < SAME).cloned()
+        };
+        found.into_iter().map(Spot::from).map(|spot| known(&spot).map_or(spot, Spot::from)).collect()
+    }
+
+    fn show_results(&self, ui: &App, mut results: Vec<Spot>) {
+        if ui.global::<Explore>().get_nearest() {
+            self.nearest_first(&mut results);
+        }
         ui.global::<Explore>().set_results(self.items(ui, &results));
         self.explore.results.replace(results);
     }
 
     fn show_finds(&self, finds: Vec<Spot>) {
         self.with_ui(|ui| ui.global::<Explore>().set_finds(self.items(ui, &finds)));
-        self.with_map(|map| map.show_finds(finds.iter().map(|spot| spot.at).collect()));
+        self.with_map(|map| map.show_finds(found_markers(&finds)));
         self.explore.finds.replace(finds);
     }
 
@@ -234,11 +381,12 @@ impl Controller {
     }
 
     fn item(&self, spot: &Spot, strings: &Strings<'_>) -> SpotItem {
-        let here = spot.kind == SpotKind::Here;
+        let here = spot.origin == Origin::Here;
         let distance = self.last_location().filter(|_| !here).map(|from| from.metres_to(spot.at));
         SpotItem {
             title: spot.name.as_str().into(),
-            detail: spot.detail.as_str().into(),
+            detail: spot.detail().into(),
+            kind: kind_index(spot.kind),
             distance: distance.map_or_else(Default::default, |metres| distance_text(metres, strings)),
             saved: spot.saved.is_some(),
             here,
@@ -287,18 +435,16 @@ impl Controller {
     }
 
     pub(crate) fn open_saved(&self, place: SavedPlace) {
-        if let Some(ui) = self.ui.upgrade() {
-            self.explore.start.take();
-            self.explore.end.take();
-            self.show_finds(Vec::new());
-            self.open_spot(Spot::saved(place, &ui.global::<Strings>()), true);
-        }
+        self.explore.start.take();
+        self.explore.end.take();
+        self.close_finds();
+        self.open_spot(place.into(), true);
     }
 
     pub(crate) fn map_pressed(&self, at: Coordinate) {
         let Some(ui) = self.ui.upgrade() else { return };
         let name = ui.global::<Strings>().invoke_dropped_pin().into();
-        let pin = Spot { kind: SpotKind::Pin, ..Spot::named(name, position_text(at), at) };
+        let pin = Spot { origin: Origin::Pin, ..Spot::named(name, at) };
         if ui.global::<Explore>().get_panel() == Panel::Route {
             // It is the end that is still missing, if one is.
             let missing = [&self.explore.start, &self.explore.end].into_iter().find(|end| end.borrow().is_none());
@@ -317,9 +463,8 @@ impl Controller {
         if panel == Panel::Route {
             return Ok(());
         }
-        let strings = ui.global::<Strings>();
         let mut spots = self.explore.finds.borrow().clone();
-        spots.extend(self.storage.places()?.into_iter().map(|place| Spot::saved(place, &strings)));
+        spots.extend(self.storage.places()?.into_iter().map(Spot::from));
         let touched = spots
             .into_iter()
             .map(|spot| (tap.at.metres_to(spot.at), spot))
@@ -327,39 +472,40 @@ impl Controller {
             .min_by(|(a, _), (b, _)| a.total_cmp(b));
         if let Some((_, spot)) = touched {
             self.open_spot(spot, false);
-        } else if let Some((name, at)) = tap.label {
-            self.open_spot(Spot::named(name, position_text(at), at), false);
+        } else if let Some(label) = tap.label {
+            self.open_spot(Spot { kind: label.kind, ..Spot::named(label.name, label.at) }, false);
         } else if panel == Panel::Place {
             self.close_panel();
         }
         Ok(())
     }
 
-    fn toggle_saved(&self) -> Result<(), Failure> {
+    /// Saves what has a name at once, with the icon of its kind. A pin gets its
+    /// name first, and what is saved can be changed.
+    fn keep(&self) -> Result<(), Failure> {
         let Some(spot) = self.explore.place.borrow().clone() else { return Ok(()) };
         if let Some(id) = spot.saved {
-            self.storage.delete_place(id)?;
-            self.refresh_places()?;
-            self.open_spot(Spot { saved: None, detail: position_text(spot.at), ..spot }, false);
-        } else if spot.kind == SpotKind::Pin {
-            self.name_place(spot.at);
+            self.edit_place(&id.to_string())
+        } else if spot.origin == Origin::Pin {
+            self.name_pin(&spot);
+            Ok(())
         } else {
             let name: String = spot.name.chars().take(SavedPlace::MAX_NAME_CHARS).collect();
-            let place = SavedPlace::new(&name, spot.at, now_ms())?;
+            let place =
+                SavedPlace { kind: spot.kind, address: spot.address, ..SavedPlace::new(&name, spot.at, now_ms())? };
             self.storage.save_place(&place)?;
             self.refresh_places()?;
-            self.open_spot(Spot { saved: Some(place.id), ..spot }, false);
+            self.place_changed(place.id, Some(place));
+            Ok(())
         }
-        Ok(())
     }
 
-    /// A pin got its name, or a place was deleted somewhere else.
-    pub(crate) fn place_changed(&self, id: PlaceId, now: Option<&SavedPlace>) {
+    /// A place was saved, changed or deleted, maybe the one on the card.
+    pub(crate) fn place_changed(&self, id: PlaceId, now: Option<SavedPlace>) {
         let Some(spot) = self.explore.place.borrow().clone() else { return };
         match now {
-            Some(place) if spot.at == place.position => {
-                let named = Spot { name: place.name.clone(), saved: Some(id), kind: SpotKind::Named, ..spot };
-                self.open_spot(named, false);
+            Some(place) if spot.saved == Some(id) || spot.at == place.position => {
+                self.open_spot(Spot { area: spot.area, ..place.into() }, false);
             }
             None if spot.saved == Some(id) => {
                 self.explore.place.take();
@@ -371,12 +517,12 @@ impl Controller {
 
     fn show_panel(&self, panel: Panel) {
         self.with_ui(|ui| ui.global::<Explore>().set_panel(panel));
-        let focus = self.explore.place.borrow().as_ref().filter(|_| panel == Panel::Place).map(|spot| spot.at);
+        let focus = self.explore.place.borrow().as_ref().filter(|_| panel == Panel::Place).and_then(Spot::marker);
         self.with_map(|map| {
             map.show_focus(focus);
             if panel != Panel::Route {
                 map.show_route(None);
-                map.show_finds(self.explore.finds.borrow().iter().map(|spot| spot.at).collect());
+                map.show_finds(found_markers(&self.explore.finds.borrow()));
             }
         });
     }
@@ -384,7 +530,7 @@ impl Controller {
     /// Goes back to what was open before.
     fn close_panel(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        let has_finds = !self.explore.finds.borrow().is_empty();
+        let has_finds = self.explore.around.get().is_some();
         let next = match ui.global::<Explore>().get_panel() {
             Panel::Route => {
                 self.explore.route.set(self.explore.route.get() + 1);
@@ -396,12 +542,7 @@ impl Controller {
                 self.explore.place.take();
                 if has_finds { Panel::Finds } else { Panel::None }
             }
-            Panel::Finds | Panel::None => {
-                self.explore.search.set(self.explore.search.get() + 1);
-                ui.global::<Explore>().set_busy(false);
-                self.show_finds(Vec::new());
-                Panel::None
-            }
+            Panel::Finds | Panel::None => return self.close_finds(),
         };
         self.show_panel(next);
     }
@@ -441,10 +582,11 @@ impl Controller {
         explore.set_routing(false);
         explore.set_route_trouble(ExploreTrouble::None);
         let at = |end: &RefCell<Option<Spot>>| end.borrow().as_ref().map(|spot| spot.at);
+        let mark = |end: &RefCell<Option<Spot>>| end.borrow().as_ref().and_then(Spot::marker);
         let ends = (at(&self.explore.start), at(&self.explore.end));
         self.with_map(|map| {
-            map.show_finds(ends.0.into_iter().collect());
-            map.show_focus(ends.1);
+            map.show_finds(mark(&self.explore.start).into_iter().collect());
+            map.show_focus(mark(&self.explore.end));
         });
         let (Some(from), Some(to)) = ends else {
             self.with_map(|map| map.show_route(None));
@@ -531,6 +673,10 @@ impl Controller {
     }
 }
 
+fn found_markers(spots: &[Spot]) -> Vec<Marker> {
+    spots.iter().map(|spot| found_marker(spot.kind, spot.at)).collect()
+}
+
 fn nth(spots: &RefCell<Vec<Spot>>, index: i32) -> Option<Spot> {
     usize::try_from(index).ok().and_then(|index| spots.borrow().get(index).cloned())
 }
@@ -543,13 +689,13 @@ fn trouble_of(error: &GeoClientError) -> ExploreTrouble {
     }
 }
 
-/// Every word of the query is somewhere in the name.
-fn matches(name: &str, query: &str) -> bool {
+/// Every word of the query is somewhere in the text.
+pub(crate) fn matches(name: &str, query: &str) -> bool {
     let name = name.to_lowercase();
     query.to_lowercase().split_whitespace().all(|word| name.contains(word))
 }
 
-fn distance_text(metres: f64, strings: &Strings<'_>) -> slint::SharedString {
+pub(crate) fn distance_text(metres: f64, strings: &Strings<'_>) -> slint::SharedString {
     match distance(metres) {
         Distance::Metres(metres) => strings.invoke_metres(metres),
         Distance::Kilometres(kilometres) => strings.invoke_kilometres(kilometres.into()),

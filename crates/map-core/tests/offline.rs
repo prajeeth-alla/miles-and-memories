@@ -13,12 +13,13 @@ use std::time::{Duration, Instant};
 
 use mm_domain::{BoundingBox, Coordinate};
 use mm_map_core::{
-    DownloadLimits, DrawnRoute, Frame, Location, MapConfig, MapEngine, MapNotice, Margins, Pointer, PointerAction,
-    RegionPlan,
+    DownloadLimits, DrawnRoute, Frame, Location, MapConfig, MapEngine, MapNotice, Margins, Marker, MarkerImage,
+    Pointer, PointerAction, RegionPlan,
 };
 
 const TILE_COLOR: [u8; 4] = [15, 76, 92, 255];
 const ROUTE_COLOR: [u8; 4] = [216, 31, 38, 255];
+const MARKER_COLOR: [u8; 4] = [20, 128, 61, 255];
 const LOCATION_COLOR: [u8; 4] = [37, 99, 235, 255];
 /// The style's background, which shows where there is no tile.
 const EMPTY_COLOR: [u8; 4] = [255, 0, 255, 255];
@@ -226,6 +227,15 @@ fn a_downloaded_region_draws_without_a_network() {
     engine.fit(line, Margins::default());
     shows(ROUTE_COLOR);
     engine.show_route(None);
+    shows(TILE_COLOR);
+
+    // A marker with a picture of the app's own.
+    let pixels = MARKER_COLOR.repeat(24 * 24);
+    engine.set_marker_images(vec![MarkerImage { name: "square".into(), width: 24, height: 24, pixels, scale: 1.0 }]);
+    engine.show_places(vec![Marker { at: inside, image: "square".into() }]);
+    engine.fly_to(inside, 13.0);
+    shows(MARKER_COLOR);
+    engine.show_places(Vec::new());
     shows(TILE_COLOR);
 
     // A touch in the middle says where that is.
