@@ -7,10 +7,11 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use mln_rs::geo_types::Geometry;
+use mln_rs::mln_builtins::SourceOptions;
 use mln_rs::mln_engine::camera::{
     AnimationOptions, CameraFitArea, CameraFitOptions, CameraOptions, CameraUpdate, CameraUpdateMode,
 };
-use mln_rs::mln_engine::geo::{EdgeInsets, ScreenCoordinate};
+use mln_rs::mln_engine::geo::{EdgeInsets, Focus, ScreenCoordinate};
 use mln_rs::mln_engine::gestures::{
     DragAction, GestureEvent, GestureRecognizer, Input, NextTick, PointerFlags, PointerKind,
 };
@@ -30,7 +31,9 @@ use mln_rs::{
 };
 use mm_domain::{BoundingBox, Coordinate, PlaceKind};
 
+use crate::glide::{Glide, turned};
 use crate::region::{DownloadLimits, RegionPlan, RegionProgress, SavedRegion};
+use crate::style::MapStyle;
 
 const PLACES: &str = "mm-places";
 const LOCATION: &str = "mm-location";
@@ -41,7 +44,10 @@ const FOCUS: &str = "mm-focus";
 const REACH: f64 = 22.0;
 
 pub struct MapConfig {
-    pub style_url: String,
+    /// What downloads take, and what the map falls back to if another style
+    /// can't be loaded.
+    pub base_style_url: String,
+    pub style: MapStyle,
     /// Where tiles are kept: what the map showed lately, and offline regions.
     pub cache_path: PathBuf,
     pub user_agent: String,
@@ -167,12 +173,16 @@ pub enum MapNotice {
         bounds: BoundingBox,
         zoom: f64,
     },
+    /// What is up on the screen now, in degrees from north.
+    Bearing(f64),
     /// The map drew everything it shows, and rests.
     Idle,
     Regions(Vec<SavedRegion>),
     RegionProgress(RegionProgress),
     /// A download reached the provider's limit, and stopped.
     RegionTooLarge(i64),
+    /// The new style couldn't be loaded, and the one from before is back.
+    StyleFailed,
     /// Something failed that the app should tell the user about. The map goes on.
     Problem(String),
 }
@@ -189,11 +199,14 @@ enum Command {
     Zoom { x: f64, y: f64, levels: f64 },
     Resize { size: (u32, u32), scale: f64 },
     FlyTo(Coordinate, f64),
-    CenterOn(Coordinate),
+    Follow(Follow),
+    StopFollowing,
+    TurnTo(f64),
+    Style(MapStyle),
     MarkerImages(Vec<MarkerImage>),
     Places(Vec<Marker>),
     Location(Option<Location>),
-    Route(Option<DrawnRoute>),
+    Route(Vec<DrawnRoute>),
     Finds(Vec<Marker>),
     Focus(Option<Marker>),
     Fit(Vec<Coordinate>, Margins),
@@ -211,7 +224,43 @@ enum Command {
 pub struct Location {
     pub at: Coordinate,
     pub accuracy: f64,
+    /// Where it is going or pointing, in degrees from north, if that is known.
+    /// Then an arrow shows it, whose picture is [`HEADING_IMAGE`].
+    pub heading: Option<f64>,
 }
+
+/// The name of the arrow's picture, which points up.
+pub const HEADING_IMAGE: &str = "heading";
+
+/// How the map moves along with the shown location.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Follow {
+    /// What is up on the screen, in degrees from north. Without it that stays.
+    pub bearing: Option<f64>,
+    /// Without it the zoom stays.
+    pub zoom: Option<f64>,
+    /// Towards the horizon, in degrees.
+    pub pitch: f64,
+    /// Whether the location is in the lower part of the screen, so that one
+    /// sees what is ahead.
+    pub looks_ahead: bool,
+}
+
+/// While the map follows: how it was when that began, and how it gets from
+/// there to the location.
+struct Following {
+    wants: Follow,
+    from: CameraOptions,
+    begun: Instant,
+}
+
+/// So long it takes to get to the location that it then stays on.
+const APPROACH: Duration = Duration::from_millis(900);
+/// Between two steps of a moving location. 30 a second look even, and cost half
+/// as much as 60.
+const STEP: Duration = Duration::from_millis(33);
+/// Between two notices of the visible area while the map follows.
+const VIEWPORT_PAUSE: Duration = Duration::from_millis(500);
 
 /// The handle to the map's thread. Dropping it stops the thread.
 pub struct MapEngine {
@@ -273,18 +322,28 @@ impl MapEngine {
         self.send(Command::FlyTo(center, zoom));
     }
 
-    /// Moves there, and leaves the zoom alone.
-    pub fn center_on(&self, center: Coordinate) {
-        self.send(Command::CenterOn(center));
+    /// Moves along with the shown location, until something else moves the map.
+    pub fn follow(&self, follow: Follow) {
+        self.send(Command::Follow(follow));
     }
 
-    /// Draws where the phone is, or takes it off the map.
+    pub fn stop_following(&self) {
+        self.send(Command::StopFollowing);
+    }
+
+    /// Turns the map until this is up, in degrees from north.
+    pub fn turn_to(&self, bearing: f64) {
+        self.send(Command::TurnTo(bearing));
+    }
+
+    /// Draws where the phone is, or takes it off the map. It glides there from
+    /// where it was.
     pub fn show_location(&self, location: Option<Location>) {
         self.send(Command::Location(location));
     }
 
-    /// Draws the way between two places, or takes it off.
-    pub fn show_route(&self, route: Option<DrawnRoute>) {
+    /// Draws the parts of the way between two places. Without any it is off.
+    pub fn show_route(&self, route: Vec<DrawnRoute>) {
         self.send(Command::Route(route));
     }
 
@@ -303,7 +362,13 @@ impl MapEngine {
         self.send(Command::Fit(places, margins));
     }
 
-    /// The pictures that markers name. Call it before showing any.
+    /// Changes what the map looks like. All that the app put on it stays.
+    pub fn set_style(&self, style: MapStyle) {
+        self.send(Command::Style(style));
+    }
+
+    /// The pictures that markers name, added to those from before. Call it
+    /// before showing any.
     pub fn set_marker_images(&self, images: Vec<MarkerImage>) {
         self.send(Command::MarkerImages(images));
     }
@@ -352,13 +417,24 @@ struct Worker {
     commands: Sender<Command>,
     limits: DownloadLimits,
     recognizer: GestureRecognizer<Map>,
+    /// In logical pixels.
+    size: (u32, u32),
     notify: Notify,
-    style_url: String,
+    base_style_url: String,
+    style: MapStyle,
+    /// To go back to if the new one can't be loaded.
+    last_style: Option<MapStyle>,
     started: Instant,
     images: Vec<MarkerImage>,
     places: Vec<Marker>,
-    location: Option<Location>,
-    route: Option<DrawnRoute>,
+    location: Option<Glide>,
+    following: Option<Following>,
+    /// What shall be up on the screen, while the map turns there.
+    turning: Option<f64>,
+    /// When the location and the map moved last.
+    stepped: Instant,
+    viewport_told: Instant,
+    route: Vec<DrawnRoute>,
     finds: Vec<Marker>,
     focus: Option<Marker>,
     style_loaded: bool,
@@ -366,6 +442,8 @@ struct Worker {
     /// The app is still showing the last frame.
     frame_pending: bool,
     viewport_dirty: bool,
+    /// The last one that the app was told.
+    bearing: f64,
 }
 
 impl Worker {
@@ -388,25 +466,33 @@ impl Worker {
             zoom: Some(config.zoom),
             ..Default::default()
         });
-        map.load_style_url(&config.style_url);
+        map.load_style_url(&config.style.url);
         let worker = Self {
             context,
             commands,
             limits: config.limits,
             recognizer: GestureRecognizer::new(map),
+            size: config.size,
             notify,
-            style_url: config.style_url,
+            base_style_url: config.base_style_url,
+            style: config.style,
+            last_style: None,
             started: Instant::now(),
             images: Vec::new(),
             places: Vec::new(),
             location: None,
-            route: None,
+            following: None,
+            turning: None,
+            stepped: Instant::now(),
+            viewport_told: Instant::now(),
+            route: Vec::new(),
             finds: Vec::new(),
             focus: None,
             style_loaded: false,
             visible: true,
             frame_pending: false,
             viewport_dirty: true,
+            bearing: 0.0,
         };
         worker.report_regions()?;
         Ok(worker)
@@ -435,7 +521,12 @@ impl Worker {
             }
             self.recognizer.tick(self.millis(Instant::now()));
             self.report_gestures();
+            // A new style is dressed before anyone sees it.
+            self.report_events();
             if self.visible && !self.frame_pending {
+                if let Err(error) = self.step(Instant::now()) {
+                    self.problem(&error.to_string());
+                }
                 self.draw();
             }
             self.report_events();
@@ -457,7 +548,9 @@ impl Worker {
         } else {
             map.repaint_at().map(|at| at.saturating_duration_since(now))
         };
-        [tick, frame].into_iter().flatten().min()
+        let step = (self.visible && !self.frame_pending && self.moves(now))
+            .then(|| (self.stepped + STEP).saturating_duration_since(now));
+        [tick, frame, step].into_iter().flatten().min()
     }
 
     fn millis(&self, at: Instant) -> f64 {
@@ -481,37 +574,65 @@ impl Worker {
             }
             Command::Pointer(pointer, at) => self.pointer(pointer, at),
             Command::Pinch(step) => {
+                self.following = None;
+                if step.degrees != 0.0 {
+                    self.turning = None;
+                }
                 let pan = ScreenCoordinate::new(step.pan_x, step.pan_y);
                 self.delta(step.x, step.y, false, pan, step.scale.log2(), -step.degrees);
             }
             Command::PinchEnd => {
                 self.recognizer.handle(Input::DeltaEnd { fling: None }, self.millis(Instant::now()));
             }
-            Command::Zoom { x, y, levels } => self.delta(x, y, true, ScreenCoordinate::default(), levels, 0.0),
+            Command::Zoom { x, y, levels } => {
+                let now = Instant::now();
+                let zoom = self.recognizer.camera().camera().zoom;
+                if let Some(following) = &mut self.following {
+                    // The location stays where it is on the screen.
+                    let zoom = following.wants.zoom.unwrap_or(zoom) + levels;
+                    let wants = Follow { zoom: Some(zoom.clamp(2.0, 20.0)), ..following.wants };
+                    self.approach(wants, now);
+                } else {
+                    self.delta(x, y, true, ScreenCoordinate::default(), levels, 0.0);
+                }
+            }
             Command::Resize { size, scale } => {
+                self.size = size;
                 let extent = LogicalExtent::new(Size::new(size.0, size.1), scale);
                 self.recognizer.camera_mut().resize(extent)?;
                 self.viewport_dirty = true;
             }
             Command::FlyTo(center, zoom) => {
+                self.let_go();
                 self.recognizer.camera_mut().update_camera(&CameraUpdate {
                     mode: CameraUpdateMode::Fly,
-                    camera: CameraOptions { center: Some(lat_lng(center)?), zoom: Some(zoom), ..Default::default() },
+                    camera: CameraOptions { center: Some(lat_lng(center)?), zoom: Some(zoom), ..flat() },
                     animation: AnimationOptions { duration: Some(Duration::from_millis(1200)), ..Default::default() },
                     ..Default::default()
                 });
             }
-            Command::CenterOn(center) => {
-                self.recognizer.camera_mut().update_camera(&CameraUpdate {
-                    mode: CameraUpdateMode::Ease,
-                    camera: CameraOptions { center: Some(lat_lng(center)?), ..Default::default() },
-                    animation: AnimationOptions { duration: Some(Duration::from_millis(500)), ..Default::default() },
-                    ..Default::default()
-                });
+            Command::Follow(wants) => {
+                self.turning = wants.bearing.or(self.turning);
+                match &mut self.following {
+                    Some(Following { wants: old, .. })
+                        if wants.zoom.is_none() && (old.pitch, old.looks_ahead) == (wants.pitch, wants.looks_ahead) =>
+                    {
+                        old.bearing = wants.bearing;
+                    }
+                    _ => self.approach(wants, Instant::now()),
+                }
             }
+            Command::StopFollowing => self.following = None,
+            Command::TurnTo(bearing) => self.turning = Some(bearing),
             Command::Location(location) => {
-                self.location = location;
-                self.draw_location()?;
+                let now = Instant::now();
+                match (&mut self.location, location) {
+                    (Some(glide), Some(location)) => glide.go_to(location, now),
+                    (_, location) => {
+                        self.location = location.map(|location| Glide::new(location, now));
+                        self.draw_location(now)?;
+                    }
+                }
             }
             Command::Route(route) => {
                 self.route = route;
@@ -526,8 +647,18 @@ impl Worker {
                 self.draw_focus()?;
             }
             Command::Fit(places, margins) => self.fit(&places, margins)?,
+            Command::Style(style) => {
+                if style != self.style {
+                    let last = std::mem::replace(&mut self.style, style);
+                    if self.style_loaded {
+                        self.last_style = Some(last);
+                    }
+                    self.load_style();
+                }
+            }
             Command::MarkerImages(images) => {
-                self.images = images;
+                self.images.retain(|old| images.iter().all(|new| new.name != old.name));
+                self.images.extend(images);
                 self.add_images()?;
             }
             Command::Places(places) => {
@@ -539,7 +670,7 @@ impl Worker {
             }
             Command::Download(plan) => {
                 let definition = OfflineRegionDefinition::from(OfflineTilePyramidRegionDefinition::new(
-                    self.style_url.clone(),
+                    self.base_style_url.clone(),
                     LatLngBounds::hull(lat_lng(plan.bounds.south_west)?, eastern_corner(plan.bounds)?),
                     f64::from(*plan.zooms.start()),
                     f64::from(*plan.zooms.end()),
@@ -568,6 +699,88 @@ impl Worker {
         Ok(())
     }
 
+    // MARK: Moving along
+
+    /// Something else moves the map now.
+    fn let_go(&mut self) {
+        self.following = None;
+        self.turning = None;
+    }
+
+    fn approach(&mut self, wants: Follow, now: Instant) {
+        let camera = self.recognizer.camera().camera();
+        let from = CameraOptions {
+            center: Some(camera.center),
+            zoom: Some(camera.zoom),
+            pitch: Some(camera.pitch),
+            focus: Some(camera.focus),
+            ..Default::default()
+        };
+        self.following = Some(Following { wants, from, begun: now });
+    }
+
+    /// Whether the location or the map is on its way.
+    fn moves(&self, now: Instant) -> bool {
+        self.turning.is_some()
+            || self.location.as_ref().is_some_and(|glide| glide.moves(self.stepped.min(now)))
+            || self.following.as_ref().is_some_and(|following| self.stepped < following.begun + APPROACH)
+    }
+
+    /// Moves the location and the map together, so that neither shakes against
+    /// the other.
+    fn step(&mut self, now: Instant) -> Result<(), Failure> {
+        if !self.moves(now) || now < self.stepped + STEP {
+            return Ok(());
+        }
+        // After a rest there is no long step to make up for.
+        let seconds = now.saturating_duration_since(self.stepped).as_secs_f64().min(0.1);
+        self.stepped = now;
+        let location = self.draw_location(now)?;
+        let mut camera = CameraOptions::default();
+        if let Some(to) = self.turning {
+            let bearing = turned(self.recognizer.camera().camera().bearing.rem_euclid(360.0), to, seconds);
+            camera.bearing = Some(bearing);
+            if bearing == to {
+                self.turning = None;
+            }
+        }
+        if let (Some(Following { wants, from, begun }), Some(location)) = (&self.following, location) {
+            let share = (now.saturating_duration_since(*begun).as_secs_f64() / APPROACH.as_secs_f64()).min(1.0);
+            let share = share * share * (3.0 - 2.0 * share);
+            let part = |from: f64, to: f64| from + (to - from) * share;
+            let start = from.center.and_then(|at| Coordinate::new(at.latitude(), at.longitude()).ok());
+            camera.center = Some(lat_lng(start.map_or(location.at, |start| start.towards(location.at, share)))?);
+            if share < 1.0 || wants.zoom.is_some() {
+                camera.zoom = from.zoom.map(|from| part(from, wants.zoom.unwrap_or(from)));
+            }
+            camera.pitch = from.pitch.map(|from| part(from, wants.pitch));
+            let focus = if wants.looks_ahead { Focus::new(0.5, 0.62) } else { Focus::default() };
+            camera.focus = from.focus.map(|from| Focus::new(part(from.x, focus.x), part(from.y, focus.y)));
+        }
+        if camera.bearing.is_some() || camera.center.is_some() {
+            self.recognizer.camera_mut().jump_to(&camera);
+        }
+        Ok(())
+    }
+
+    fn load_style(&mut self) {
+        self.style_loaded = false;
+        let url = self.style.url.clone();
+        self.recognizer.camera_mut().load_style_url(&url);
+    }
+
+    /// Takes the style from before, or the plain map. Without this, nothing of
+    /// the app's could be drawn until the next start.
+    fn style_failed(&mut self) {
+        let plain = MapStyle::drawn(&self.base_style_url);
+        let style = self.last_style.take().or_else(|| (self.style != plain).then_some(plain));
+        if let Some(style) = style {
+            self.style = style;
+            self.load_style();
+            (self.notify)(MapNotice::StyleFailed);
+        }
+    }
+
     fn delta(&mut self, x: f64, y: f64, discrete: bool, pan: ScreenCoordinate, zoom: f64, bearing: f64) {
         let anchor = Some(ScreenCoordinate::new(x, y));
         let input = Input::Delta { anchor, discrete, pan, zoom, bearing, pitch: 0.0 };
@@ -576,6 +789,9 @@ impl Worker {
 
     fn pointer(&mut self, pointer: Pointer, at: Instant) {
         let Pointer { id, action, x, y } = pointer;
+        if action == PointerAction::Move {
+            self.following = None;
+        }
         let position = ScreenCoordinate::new(x, y);
         let input = match action {
             PointerAction::Down => Input::PointerDown {
@@ -676,10 +892,22 @@ impl Worker {
         if places.is_empty() {
             return Ok(());
         }
-        let Margins { top, bottom, sides } = margins;
+        self.let_go();
+        // A small screen may have less room than the margins want. The middle of
+        // what is left is where the places go.
+        const LEAST: f64 = 90.0;
+        let (width, height) = (f64::from(self.size.0).max(1.0), f64::from(self.size.1).max(1.0));
+        let share = ((height - LEAST).max(0.0) / (margins.top + margins.bottom).max(1.0)).min(1.0);
+        let (top, bottom) = (margins.top * share, margins.bottom * share);
+        let sides = margins.sides.min((width - LEAST).max(0.0) / 2.0);
+        let focus = Focus::new(0.5, f64::midpoint(top, height - bottom) / height);
         let options = CameraFitOptions {
             margin: EdgeInsets { top, bottom, left: sides, right: sides },
             max_zoom: Some(16.0),
+            // North is up again, seen from right above.
+            bearing: Some(0.0),
+            pitch: Some(0.0),
+            focus: Some(focus),
             ..Default::default()
         };
         let map = self.recognizer.camera_mut();
@@ -698,22 +926,42 @@ impl Worker {
             match event {
                 MapEvent::StyleLoaded => {
                     self.style_loaded = true;
-                    if let Err(error) = self.draw_all() {
+                    self.last_style = None;
+                    let dressed = self.style.dress(self.recognizer.camera_mut()).and_then(|()| self.draw_all());
+                    if let Err(error) = dressed {
                         self.problem(&error.to_string());
                     }
                 }
                 MapEvent::CameraDidChange(_) | MapEvent::CameraIsChanging(_) => self.viewport_dirty = true,
                 MapEvent::Idle => (self.notify)(MapNotice::Idle),
-                MapEvent::LoadingFailed(error) => self.problem(&error.to_string()),
+                MapEvent::LoadingFailed(error) => {
+                    self.problem(&error.to_string());
+                    if !self.style_loaded {
+                        self.style_failed();
+                    }
+                }
                 MapEvent::RenderError(error) => self.problem(&error.to_string()),
                 _ => {}
             }
         }
-        if self.viewport_dirty && !self.recognizer.pointer_gesture_active() {
+        let bearing = self.recognizer.camera().camera().bearing.rem_euclid(360.0);
+        if (bearing - self.bearing).abs() > 0.3 {
+            self.bearing = bearing;
+            (self.notify)(MapNotice::Bearing(bearing));
+        }
+        let now = Instant::now();
+        let too_soon = self.moves(now) && now < self.viewport_told + VIEWPORT_PAUSE;
+        if self.viewport_dirty && !too_soon && !self.recognizer.pointer_gesture_active() {
             self.viewport_dirty = false;
+            self.viewport_told = now;
             let map = self.recognizer.camera();
             let camera = map.camera();
-            let options = CameraOptions { center: Some(camera.center), zoom: Some(camera.zoom), ..Default::default() };
+            let options = CameraOptions {
+                center: Some(camera.center),
+                zoom: Some(camera.zoom),
+                focus: Some(camera.focus),
+                ..Default::default()
+            };
             let bounds = map.lat_lng_bounds_for_camera(&options).map_err(Failure::from).and_then(|bounds| {
                 let corner = |at: LatLng| Coordinate::new(at.latitude(), at.longitude());
                 Ok(BoundingBox::new(corner(bounds.southwest())?, corner(bounds.northeast())?)?)
@@ -730,7 +978,7 @@ impl Worker {
         self.draw_route()?;
         self.draw_places()?;
         self.draw_finds()?;
-        self.draw_location()?;
+        self.draw_location(Instant::now())?;
         self.draw_focus()
     }
 
@@ -808,8 +1056,9 @@ impl Worker {
         self.draw_features(PLACES, &features, &[marker_layer("mm-places-marker", PLACES, 1.0)])
     }
 
-    fn draw_location(&mut self) -> Result<(), Failure> {
-        let features = self.location.as_ref().map(location_features).unwrap_or_default();
+    fn draw_location(&mut self, now: Instant) -> Result<Option<Location>, Failure> {
+        let location = self.location.as_mut().map(|glide| glide.step(now));
+        let features = location.as_ref().map(location_features).unwrap_or_default();
         let area = serde_json::json!({
             "id": "mm-location-area", "type": "fill", "source": LOCATION,
             "paint": { "fill-color": "#2563EB", "fill-opacity": 0.15 },
@@ -817,13 +1066,23 @@ impl Worker {
         let dot = serde_json::json!({
             "id": "mm-location-dot", "type": "circle", "source": LOCATION,
             // Without it, every corner of the area gets a dot too.
-            "filter": ["==", ["geometry-type"], "Point"],
+            "filter": ["all", ["==", ["geometry-type"], "Point"], ["!", ["has", "heading"]]],
             "paint": {
                 "circle-radius": 8, "circle-color": "#2563EB",
                 "circle-stroke-width": 3, "circle-stroke-color": "#FFFFFF",
             },
         });
-        self.draw_features(LOCATION, &features, &[area, dot])
+        let arrow = serde_json::json!({
+            "id": "mm-location-arrow", "type": "symbol", "source": LOCATION,
+            "filter": ["has", "heading"],
+            "layout": {
+                "icon-image": HEADING_IMAGE, "icon-rotate": ["get", "heading"],
+                "icon-rotation-alignment": "map", "icon-pitch-alignment": "map",
+                "icon-allow-overlap": true, "icon-ignore-placement": true,
+            },
+        });
+        self.draw_features(LOCATION, &features, &[area, dot, arrow])?;
+        Ok(location)
     }
 
     /// Replaces what a source shows. Its layers come with its first features.
@@ -845,6 +1104,13 @@ impl Worker {
             return Ok(());
         }
         map.add_geojson_source(source, data, &GeoJsonSourceOptions::default())?;
+        if source == LOCATION {
+            // What moves with the map must be drawn in the same frame as the map.
+            map.set_style_source_options(
+                source,
+                SourceOptions { synchronous_tiling: Some(true), ..Default::default() },
+            )?;
+        }
         for layer in layers {
             map.add_style_layer_json(&layer.to_string(), None)?;
         }
@@ -948,12 +1214,21 @@ fn location_features(location: &Location) -> Vec<serde_json::Value> {
         .collect();
     ring.push(ring[0]);
     let feature = |geometry| serde_json::json!({ "type": "Feature", "properties": {}, "geometry": geometry });
-    let dot = feature(serde_json::json!({ "type": "Point", "coordinates": [longitude, latitude] }));
+    let mut dot = feature(serde_json::json!({ "type": "Point", "coordinates": [longitude, latitude] }));
+    if let Some(heading) = location.heading.filter(|heading| heading.is_finite()) {
+        dot["properties"]["heading"] = heading.into();
+    }
     if radius > 0.0 {
         vec![feature(serde_json::json!({ "type": "Polygon", "coordinates": [ring] })), dot]
     } else {
         vec![dot]
     }
+}
+
+/// Seen from right above, with its center in the middle: how the map is when it
+/// doesn't move along with someone.
+fn flat() -> CameraOptions {
+    CameraOptions { focus: Some(Focus::default()), pitch: Some(0.0), ..Default::default() }
 }
 
 fn lat_lng(at: Coordinate) -> Result<LatLng, Failure> {

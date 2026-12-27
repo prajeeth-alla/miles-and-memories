@@ -1,0 +1,227 @@
+// The guidance along a route: what to do next at the top, what is left at the
+// bottom, the steps, the voices, and the compass.
+import { Motion, Theme } from "theme.slint";
+import { Button, Caption, Card, Glass, IconButton, Label, Sheet, Title } from "components.slint";
+import { Drawer } from "explore.slint";
+import { Chip, ChipRow } from "forms.slint";
+import { Explore, Guiding, Panel, StepItem, TurnKind, VoiceItem } from "models.slint";
+
+component TurnIcon inherits Image {
+    in property <TurnKind> turn;
+    source: root.turn == TurnKind.left ? @image-url("icons/turns/left.svg")
+        : root.turn == TurnKind.right ? @image-url("icons/turns/right.svg")
+        : root.turn == TurnKind.slight-left ? @image-url("icons/turns/slight-left.svg")
+        : root.turn == TurnKind.slight-right ? @image-url("icons/turns/slight-right.svg")
+        : root.turn == TurnKind.sharp-left ? @image-url("icons/turns/sharp-left.svg")
+        : root.turn == TurnKind.sharp-right ? @image-url("icons/turns/sharp-right.svg")
+        : root.turn == TurnKind.keep-left ? @image-url("icons/turns/keep-left.svg")
+        : root.turn == TurnKind.keep-right ? @image-url("icons/turns/keep-right.svg")
+        : root.turn == TurnKind.u-turn ? @image-url("icons/turns/u-turn.svg")
+        : root.turn == TurnKind.roundabout ? @image-url("icons/turns/roundabout.svg")
+        : root.turn == TurnKind.merge ? @image-url("icons/turns/merge.svg")
+        : root.turn == TurnKind.arrive ? @image-url("icons/turns/arrive.svg")
+        : @image-url("icons/turns/straight.svg");
+}
+
+// To be read at a glance, so it is large and has one color.
+export component GuideBanner inherits Rectangle {
+    in property <length> page-width;
+    in property <length> top-inset;
+    out property <length> bottom: root.top-inset + 10px + root.height;
+    property <float> shown: Explore.panel == Panel.guide ? 1 : 0;
+    animate shown { duration: Theme.calm; easing: Theme.glide; }
+    visible: self.shown > 0;
+    x: 12px;
+    y: root.top-inset + 10px - (1 - self.shown) * (root.height + 60px);
+    width: root.page-width - 24px;
+    height: content.preferred-height;
+    border-radius: 24px;
+    background: Theme.accent;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.shade;
+    accessible-role: text;
+    accessible-label: Guiding.arrived ? @tr("You have arrived") : Guiding.distance + ", " + Guiding.instruction;
+    TouchArea { }
+    content := HorizontalLayout {
+        padding: 16px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            TurnIcon { turn: Guiding.arrived ? TurnKind.arrive : Guiding.turn; width: 52px; height: 52px; colorize: white; }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            if !Guiding.arrived && Guiding.distance != "": Label { text: Guiding.distance; color: white; font-size: 1.7rem; font-weight: 800; }
+            Label {
+                text: Guiding.arrived ? @tr("You have arrived")
+                    : Guiding.instruction != "" ? Guiding.instruction : @tr("Waiting for your position…");
+                color: white;
+                font-size: 1.12rem;
+                font-weight: 600;
+            }
+            if Guiding.arrived && Guiding.destination != "": Label { text: Guiding.destination; color: white; }
+            if Guiding.has-then && !Guiding.arrived: HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+                Label { text: @tr("Then"); color: white; font-weight: 700; vertical-alignment: center; }
+                TurnIcon { turn: Guiding.then; width: 22px; height: 22px; colorize: white; }
+            }
+        }
+    }
+}
+
+export component GuideDrawer inherits Drawer {
+    open: Explore.panel == Panel.guide;
+    content-height: content.preferred-height;
+    content := VerticalLayout {
+        padding: 14px;
+        padding-left: 18px;
+        spacing: 12px;
+        if Guiding.seeking || Guiding.trouble || Guiding.lost: Label {
+            text: Guiding.lost ? @tr("The phone doesn't know where it is right now.")
+                : Guiding.seeking ? @tr("Finding another way…") : @tr("No other way can be found right now. Go back to the red line.");
+            color: Theme.accent;
+            font-weight: 600;
+        }
+        if Guiding.arrived: Button { text: @tr("Done"); icon: @image-url("icons/check.svg"); clicked => { Guiding.stop(); } }
+        if !Guiding.arrived: HorizontalLayout {
+            spacing: 4px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Label { text: Guiding.time-left != "" ? Guiding.time-left : "–"; font-size: 1.4rem; font-weight: 800; color: Theme.good; wrap: no-wrap; }
+                Caption { text: Guiding.arrival != "" ? @tr("{0} · {1}", Guiding.distance-left, Guiding.arrival) : ""; wrap: no-wrap; overflow: elide; }
+            }
+            if Guiding.has-voices: IconButton {
+                icon: Guiding.muted ? @image-url("icons/sound-off.svg") : @image-url("icons/sound.svg");
+                label: Guiding.muted ? @tr("Turn the voice on") : @tr("Mute the voice");
+                tint: Guiding.muted ? Theme.accent : Theme.ink;
+                clicked => { Guiding.set-muted(!Guiding.muted); }
+            }
+            if Guiding.has-voices: IconButton {
+                icon: @image-url("icons/settings.svg");
+                label: @tr("Choose a voice");
+                clicked => { Guiding.open-voices(); }
+            }
+            Button { text: @tr("End"); clicked => { Guiding.stop(); } }
+        }
+    }
+}
+
+// Its needle points north on the map.
+export component CompassButton inherits Rectangle {
+    width: Theme.touch;
+    height: Theme.touch;
+    border-radius: self.width / 2;
+    background: Theme.glass;
+    border-width: root.on ? 2px : 1px;
+    border-color: root.on ? Theme.accent : Theme.glass-line;
+    backdrop-blur: Theme.frost;
+    drop-shadow-blur: 14px;
+    drop-shadow-offset-y: 3px;
+    drop-shadow-color: Theme.shade;
+    // The map turns with the phone, or with the way.
+    property <bool> on: Explore.panel == Panel.guide ? !Guiding.north-up : Guiding.compass;
+    property <bool> turned: Guiding.bearing > 1 && Guiding.bearing < 359;
+    accessible-role: button;
+    accessible-label: Explore.panel == Panel.guide ? (Guiding.north-up ? @tr("Turn the map with the way") : @tr("Keep north up"))
+        : root.on || root.turned ? @tr("Turn the map back to north") : @tr("Turn the map with the phone");
+    accessible-action-default => { Guiding.turn-map(); }
+    transform-scale: touch.pressed ? 0.9 : 1;
+    animate transform-scale { duration: Theme.smooth; easing: Theme.spring; }
+    Image {
+        source: @image-url("icons/needle.svg");
+        width: 34px;
+        height: 34px;
+        transform-rotation: -1deg * Guiding.bearing;
+    }
+    touch := TouchArea { clicked => { Guiding.turn-map(); } }
+}
+
+export component StepsSheet inherits Sheet {
+    open: Guiding.listing;
+    dismissed => { Guiding.listing = false; }
+    Title { text: @tr("Every step of the way"); }
+    for step in Guiding.steps: HorizontalLayout {
+        spacing: 14px;
+        VerticalLayout { alignment: start; TurnIcon { turn: step.turn; width: 28px; height: 28px; colorize: Theme.accent; } }
+        Label { text: step.text; horizontal-stretch: 1; vertical-alignment: center; }
+        Caption { text: step.distance; vertical-alignment: center; wrap: no-wrap; }
+    }
+}
+
+component VoiceRow inherits Rectangle {
+    in property <VoiceItem> voice;
+    property <bool> chosen: Guiding.voice == root.voice.name;
+    height: max(56px, row.preferred-height);
+    border-radius: 14px;
+    border-width: root.chosen ? 2px : 1px;
+    border-color: root.chosen ? Theme.accent : Theme.line;
+    background: touch.pressed ? Theme.tile : Theme.surface;
+    accessible-role: radio-button;
+    accessible-checkable: true;
+    accessible-checked: root.chosen;
+    accessible-label: root.voice.title;
+    accessible-action-default => { Guiding.pick-voice(root.voice.name); }
+    row := HorizontalLayout {
+        padding: 8px;
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Image { source: @image-url("icons/sound.svg"); width: 22px; colorize: root.chosen ? Theme.accent : Theme.ink-soft; }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Label { text: root.voice.title; font-weight: 600; }
+            if root.voice.online: Caption { text: @tr("Needs the internet"); }
+        }
+        if root.chosen: VerticalLayout {
+            alignment: center;
+            Image { source: @image-url("icons/check.svg"); width: 22px; colorize: Theme.accent; }
+        }
+    }
+    touch := TouchArea { clicked => { Guiding.pick-voice(root.voice.name); } }
+}
+
+export component VoiceSheet inherits Sheet {
+    open: Guiding.choosing-voice;
+    dismissed => { Guiding.choosing-voice = false; }
+    Title { text: @tr("Voice"); }
+    Caption { text: @tr("Tap a voice to hear it. These are the English voices of this phone, because the directions are in English."); }
+    ChipRow {
+        Chip {
+            text: Guiding.muted ? @tr("Muted") : @tr("Mute");
+            chosen: Guiding.muted;
+            clicked => { Guiding.set-muted(!Guiding.muted); }
+        }
+        Chip { text: @tr("Get more voices"); clicked => { Guiding.open-voice-settings(); } }
+    }
+    VoiceRow { voice: { name: "", title: @tr("The phone's own choice") }; }
+    if !Guiding.voices-loaded: Caption { text: @tr("Looking for voices…"); }
+    if Guiding.voices-loaded && Guiding.voices.length == 0: Label { text: @tr("This phone has no English voice. You can add one with “Get more voices”."); color: Theme.accent; }
+    for voice in Guiding.voices: VoiceRow { voice: voice; }
+}
+
+export component VoiceCard inherits Card {
+    VerticalLayout {
+        padding: Theme.margin;
+        spacing: 14px;
+        Caption { text: @tr("While it guides you, the phone reads the directions out."); }
+        Button {
+            text: @tr("Choose a voice");
+            icon: @image-url("icons/sound.svg");
+            clicked => { Guiding.open-voices(); }
+        }
+        Button {
+            quiet: true;
+            text: Guiding.muted ? @tr("Turn the voice on") : @tr("Mute the voice");
+            icon: Guiding.muted ? @image-url("icons/sound-off.svg") : @image-url("icons/sound.svg");
+            clicked => { Guiding.set-muted(!Guiding.muted); }
+        }
+    }
+}

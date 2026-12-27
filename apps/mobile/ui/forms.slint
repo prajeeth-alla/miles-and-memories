@@ -167,16 +167,28 @@ export component Chip inherits Rectangle {
 }
 
 // Chips in a row that scrolls sideways when they don't fit.
-export component ChipRow inherits Flickable {
+export component ChipRow inherits Rectangle {
+    // From here to the edge of the screen: the chips scroll all the way.
+    in property <length> outside: Theme.margin;
     height: 48px;
-    content-width: max(self.width, row.preferred-width);
-    content-height: self.height;
-    row := HorizontalLayout {
-        alignment: start;
-        padding-top: 4px;
-        padding-bottom: 4px;
-        spacing: 8px;
-        @children
+    min-width: 0;
+    horizontal-stretch: 1;
+    Flickable {
+        x: -root.outside;
+        y: 0;
+        width: root.width + 2 * root.outside;
+        height: root.height;
+        content-width: max(self.width, row.preferred-width);
+        content-height: self.height;
+        row := HorizontalLayout {
+            alignment: start;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            padding-left: Theme.margin;
+            padding-right: Theme.margin;
+            spacing: 8px;
+            @children
+        }
     }
 }
 

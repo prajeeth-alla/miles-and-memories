@@ -1,7 +1,60 @@
 import { Theme } from "theme.slint";
 import { Button, Caption, Glass, IconButton, Label, ProgressBar, Sheet, Title } from "components.slint";
-import { FindsDrawer, PlaceDrawer, RouteDrawer, RouteEnds, SearchBar, SearchPage } from "explore.slint";
-import { Explore, LocationTrouble, Panel, PointerPhase, RegionItem } from "models.slint";
+import { FindsDrawer, PlaceDrawer, RouteDrawer, RouteEnds, SearchBar } from "explore.slint";
+import { Chip, ChipRow } from "forms.slint";
+import { DayDrawer } from "plan.slint";
+import { CompassButton, GuideBanner, GuideDrawer, StepsSheet } from "guide.slint";
+import { Strings } from "strings.slint";
+import { Explore, LocationTrouble, MapType, Panel, PointerPhase, RegionItem } from "models.slint";
+
+component MapTile inherits Rectangle {
+    in property <MapType> type;
+    property <bool> chosen: Explore.map-type == root.type;
+    horizontal-stretch: 1;
+    min-width: 0;
+    preferred-width: 0;
+    height: content.preferred-height;
+    accessible-role: radio-button;
+    accessible-checkable: true;
+    accessible-checked: root.chosen;
+    accessible-label: name.text;
+    accessible-action-default => { touch.clicked(); }
+    transform-scale: touch.pressed ? 0.95 : 1;
+    animate transform-scale { duration: Theme.smooth; easing: Theme.spring; }
+    content := VerticalLayout {
+        spacing: 4px;
+        Rectangle {
+            height: 68px;
+            border-radius: 14px;
+            clip: true;
+            Image {
+                width: 100%;
+                height: 100%;
+                image-fit: cover;
+                source: root.type == MapType.standard ? @image-url("art/map-standard.svg")
+                    : root.type == MapType.satellite ? @image-url("art/map-satellite.svg")
+                    : root.type == MapType.terrain ? @image-url("art/map-terrain.svg")
+                    : root.type == MapType.light ? @image-url("art/map-light.svg")
+                    : @image-url("art/map-dark.svg");
+            }
+            Rectangle {
+                border-radius: 14px;
+                border-width: root.chosen ? 3px : 1px;
+                border-color: root.chosen ? Theme.accent : #1b1c1f29;
+                animate border-color { duration: Theme.quick; }
+            }
+        }
+        name := Text {
+            text: Strings.map-types[root.type == MapType.standard ? 0 : root.type == MapType.satellite ? 1 : root.type == MapType.terrain ? 2 : root.type == MapType.light ? 3 : 4];
+            horizontal-alignment: center;
+            font-size: 0.86rem;
+            font-weight: root.chosen ? 700 : 500;
+            color: root.chosen ? Theme.accent : Theme.ink;
+            overflow: elide;
+        }
+    }
+    touch := TouchArea { clicked => { Explore.set-map-type(root.type); } }
+}
 
 export component MapPage inherits Rectangle {
     in property <length> top-inset;
@@ -88,28 +141,43 @@ export component MapPage inherits Rectangle {
         }
     }
 
+    // The clock and the signal can be read over any map.
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: root.top-inset + 14px;
+        background: @linear-gradient(180deg, #ffffffd9 0%, #ffffffb3 60%, #ffffff00 100%);
+    }
+
     // What is over the map at the bottom.
-    property <length> covered: max(max(root.nav-inset, place.covers), max(finds.covers, route.covers));
+    property <length> covered: max(max(root.nav-inset, place.covers), max(max(finds.covers, route.covers), max(day.covers, guide.covers)));
 
     // What the map's data requires, on the map.
-    Rectangle {
+    credit := Rectangle {
         x: 14px;
         y: root.height - self.height - 8px - root.covered;
-        width: attribution.preferred-width + 12px;
+        width: min(root.width - 28px, attribution.preferred-width + 12px);
         height: attribution.preferred-height + 6px;
         border-radius: 6px;
         background: #ffffffc0;
         attribution := Text {
-            text: "OpenFreeMap © OpenMapTiles Data from OpenStreetMap";
-            font-size: 0.68rem;
+            width: parent.width - 12px;
+            wrap: word-wrap;
+            text: Strings.map-credit(Explore.map-type);
+            // One line on any phone, also with large text.
+            font-size: min(0.68rem, 11.5px);
             color: Theme.ink;
         }
+        // Who made the map, in full, and with links.
+        TouchArea { clicked => { map-sheet.credits = true; Explore.choosing-map = true; } }
     }
 
     if root.problem != "" || root.offline || root.locating: Rectangle {
-        y: root.top-inset + 174px;
+        y: Explore.panel == Panel.guide ? banner.bottom + 10px : root.top-inset + 174px;
         x: 16px;
-        width: min(root.width - 32px, chip.preferred-width);
+        // Beside the buttons.
+        width: min(root.width - 32px - Theme.touch - 10px, chip.preferred-width);
         height: chip.preferred-height;
         border-radius: 16px;
         background: root.problem != "" ? Theme.accent : #1b1c1fcc;
@@ -121,7 +189,7 @@ export component MapPage inherits Rectangle {
                 text: root.problem != "" ? root.problem : root.locating ? @tr("Finding where you are…") : @tr("Offline: showing downloaded maps");
                 color: white;
                 font-size: 0.9rem;
-                overflow: elide;
+                wrap: word-wrap;
             }
         }
     }
@@ -129,11 +197,17 @@ export component MapPage inherits Rectangle {
     // Within reach of a thumb, above whatever is open.
     VerticalLayout {
         x: root.width - self.width - 16px;
-        y: root.height - self.height - root.covered - 14px;
+        // Not over the credit.
+        y: credit.y - self.height - 8px;
         width: Theme.touch;
         height: self.preferred-height;
         spacing: 10px;
         Glass {
+            // Two fingers do the same, so it goes first where room is short.
+            property <bool> fits: credit.y - 162px > layers.y + 2 * Theme.touch + 14px;
+            opacity: self.fits ? 1 : 0;
+            visible: self.opacity > 0;
+            animate opacity { duration: Theme.quick; }
             width: Theme.touch;
             height: 96px;
             VerticalLayout {
@@ -150,6 +224,10 @@ export component MapPage inherits Rectangle {
             }
         }
         if root.has-location: IconButton {
+            property <bool> fits: credit.y - 56px > layers.y + 2 * Theme.touch + 14px;
+            opacity: self.fits ? 1 : 0;
+            visible: self.opacity > 0;
+            animate opacity { duration: Theme.quick; }
             floating: true;
             highlighted: root.following;
             icon: @image-url("icons/locate.svg");
@@ -158,27 +236,90 @@ export component MapPage inherits Rectangle {
         }
     }
 
+    layers := IconButton {
+        x: root.width - self.width - 16px;
+        y: Explore.panel == Panel.guide ? banner.bottom + 10px : root.top-inset + (Explore.panel == Panel.route ? 138px : 128px);
+        property <bool> fits: credit.y > self.y + self.height + 8px;
+        opacity: self.fits ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: Theme.quick; }
+        floating: true;
+        icon: @image-url("icons/layers.svg");
+        label: @tr("Map type");
+        clicked => { Explore.choosing-map = true; }
+    }
+
+    CompassButton {
+        x: root.width - self.width - 16px;
+        y: layers.y + layers.height + 10px;
+        property <bool> fits: credit.y > self.y + self.height + 8px;
+        opacity: self.fits ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: Theme.quick; }
+    }
+
     SearchBar {
         x: 0;
         y: 0;
         width: 100%;
         top-inset: root.top-inset;
-        active: Explore.panel != Panel.route && !Explore.searching;
+        free: credit.y;
+        active: Explore.panel != Panel.route && Explore.panel != Panel.guide && !Explore.searching;
     }
     RouteEnds { page-width: root.width; top-inset: root.top-inset; }
     place := PlaceDrawer { page-width: root.width; page-height: root.height; bottom-inset: root.system-inset; }
-    finds := FindsDrawer { page-width: root.width; page-height: root.height; bottom-inset: root.system-inset; most: root.height * 0.45; }
+    finds := FindsDrawer { page-width: root.width; page-height: root.height; bottom-inset: root.system-inset; top-inset: root.top-inset; }
+    day := DayDrawer { page-width: root.width; page-height: root.height; bottom-inset: root.system-inset; }
     route := RouteDrawer { page-width: root.width; page-height: root.height; bottom-inset: root.system-inset; }
-    SearchPage {
+    banner := GuideBanner { page-width: root.width; top-inset: root.top-inset; }
+    guide := GuideDrawer { page-width: root.width; page-height: root.height; bottom-inset: root.system-inset; }
+    StepsSheet { width: 100%; height: 100%; top-inset: root.top-inset; bottom-inset: root.system-inset + Theme.margin; }
+    map-sheet := Sheet {
+        in-out property <bool> credits;
         width: 100%;
         height: 100%;
         top-inset: root.top-inset;
-        bottom-inset: max(root.bottom-inset, root.system-inset);
+        open: Explore.choosing-map;
+        bottom-inset: root.system-inset + Theme.margin;
+        dismissed => { Explore.choosing-map = false; }
+        property <bool> shown: Explore.choosing-map;
+        changed shown => { if (!self.shown) { self.credits = false; } }
+
+        Title { text: @tr("Map type"); }
+        for row in [[MapType.standard, MapType.satellite, MapType.terrain], [MapType.light, MapType.dark]]: HorizontalLayout {
+            spacing: 10px;
+            for type in row: MapTile { type: type; }
+            // As wide as those above.
+            if row.length < 3: Rectangle { horizontal-stretch: 1; min-width: 0; preferred-width: 0; }
+        }
+        // Room for the longest, so that the tiles stay where they are.
+        Caption { text: Strings.map-about(Explore.map-type); height: 4.4rem; vertical-alignment: top; }
+        ChipRow {
+            Chip {
+                text: Explore.shows-saved ? @tr("Saved places shown ✓") : @tr("Show saved places");
+                chosen: Explore.shows-saved;
+                clicked => { Explore.set-shows-saved(!Explore.shows-saved); }
+            }
+            Chip {
+                text: @tr("Who made this map");
+                chosen: map-sheet.credits;
+                clicked => { map-sheet.credits = !map-sheet.credits; }
+            }
+        }
+        if map-sheet.credits: Caption { text: Strings.map-credit-in-full(Explore.map-type); font-size: 0.76rem; }
+        if map-sheet.credits: ChipRow {
+            if Explore.map-type == MapType.satellite: Chip { text: "EOxCloudless"; clicked => { Explore.open("https://cloudless.eox.at"); } }
+            if Explore.map-type == MapType.satellite: Chip { text: "CC BY-NC-SA 4.0"; clicked => { Explore.open("https://creativecommons.org/licenses/by-nc-sa/4.0/"); } }
+            if Explore.map-type == MapType.terrain: Chip { text: @tr("Sources of the heights"); clicked => { Explore.open("https://github.com/tilezen/joerd/blob/master/docs/attribution.md"); } }
+            Chip { text: "OpenFreeMap"; clicked => { Explore.open("https://openfreemap.org"); } }
+            Chip { text: "OpenStreetMap"; clicked => { Explore.open("https://www.openstreetmap.org/copyright"); } }
+        }
     }
 
     Sheet {
         width: 100%;
         height: 100%;
+        top-inset: root.top-inset;
         open: root.downloads-open;
         bottom-inset: max(root.bottom-inset, root.system-inset) + Theme.margin;
         dismissed => { root.downloads-open = false; }
@@ -239,6 +380,7 @@ export component MapPage inherits Rectangle {
     trouble-sheet := Sheet {
         width: 100%;
         height: 100%;
+        top-inset: root.top-inset;
         open: root.location-trouble != LocationTrouble.none;
         bottom-inset: max(root.bottom-inset, root.system-inset) + Theme.margin;
         dismissed => { root.location-trouble = LocationTrouble.none; }

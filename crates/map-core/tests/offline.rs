@@ -13,14 +13,16 @@ use std::time::{Duration, Instant};
 
 use mm_domain::{BoundingBox, Coordinate};
 use mm_map_core::{
-    DownloadLimits, DrawnRoute, Frame, Location, MapConfig, MapEngine, MapNotice, Margins, Marker, MarkerImage,
-    Pointer, PointerAction, RegionPlan,
+    DownloadLimits, DrawnRoute, Follow, Frame, Ground, Location, MapConfig, MapEngine, MapNotice, MapStyle, Margins,
+    Marker, MarkerImage, Pointer, PointerAction, RegionPlan, TileSource,
 };
 
 const TILE_COLOR: [u8; 4] = [15, 76, 92, 255];
 const ROUTE_COLOR: [u8; 4] = [216, 31, 38, 255];
 const MARKER_COLOR: [u8; 4] = [20, 128, 61, 255];
 const LOCATION_COLOR: [u8; 4] = [37, 99, 235, 255];
+/// A picture from above.
+const PICTURE_COLOR: [u8; 4] = [30, 90, 40, 255];
 /// The style's background, which shows where there is no tile.
 const EMPTY_COLOR: [u8; 4] = [255, 0, 255, 255];
 
@@ -48,9 +50,11 @@ impl TileServer {
                     let path = String::from_utf8_lossy(&request[..length]).split(' ').nth(1).unwrap_or("").to_owned();
                     let (kind, body) = if path == "/style.json" {
                         ("application/json", style(address))
+                    } else if path.starts_with("/picture/") {
+                        ("image/png", tile(PICTURE_COLOR))
                     } else {
                         tiles.fetch_add(1, Ordering::SeqCst);
-                        ("image/png", tile())
+                        ("image/png", tile(TILE_COLOR))
                     };
                     let head = format!(
                         "HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\ncache-control: max-age=86400\r\n\
@@ -87,12 +91,12 @@ fn style(address: SocketAddr) -> Vec<u8> {
     .into_bytes()
 }
 
-fn tile() -> Vec<u8> {
+fn tile(color: [u8; 4]) -> Vec<u8> {
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, 256, 256);
     encoder.set_color(png::ColorType::Rgba);
     let mut writer = encoder.write_header().unwrap();
-    writer.write_image_data(&TILE_COLOR.repeat(256 * 256)).unwrap();
+    writer.write_image_data(&color.repeat(256 * 256)).unwrap();
     writer.finish().unwrap();
     bytes
 }
@@ -110,7 +114,8 @@ fn start(
 ) -> (MapEngine, Receiver<MapNotice>) {
     let (sender, notices) = mpsc::channel();
     let config = MapConfig {
-        style_url,
+        style: MapStyle::drawn(&style_url),
+        base_style_url: style_url,
         cache_path: cache.to_owned(),
         user_agent: "mm-test".into(),
         limits,
@@ -180,6 +185,41 @@ fn a_downloaded_region_draws_without_a_network() {
         assert!(downloaded > 5, "the style and its tiles, not {downloaded}");
     }
 
+    {
+        // Another ground, with what the app drew still on it, and back.
+        let (engine, notices) = start(
+            server.style_url(),
+            &directory.path().join("ground.db"),
+            inside,
+            false,
+            DownloadLimits::OPEN_FREE_MAP,
+        );
+        let shows = |color| {
+            wait_for(
+                &engine,
+                &notices,
+                |notice| matches!(notice, MapNotice::Frame(frame) if center_pixel(frame) == color),
+            );
+        };
+        shows(TILE_COLOR);
+        let url = format!("http://{}/picture/{{z}}/{{x}}/{{y}}.png", server.address);
+        let pictures = Ground::Pictures(TileSource { url, deepest: 15 });
+        engine.set_style(MapStyle { url: server.style_url(), ground: pictures });
+        shows(PICTURE_COLOR);
+        engine.show_location(Some(Location { at: inside, accuracy: 0.0, heading: None }));
+        shows(LOCATION_COLOR);
+        engine.set_style(MapStyle::drawn(&server.style_url()));
+        engine.show_location(None);
+        shows(TILE_COLOR);
+        // One that can't be loaded: the old one comes back, and can be drawn on.
+        engine.set_style(MapStyle::drawn("http://127.0.0.1:1/none.json"));
+        engine.set_offline(true);
+        wait_for(&engine, &notices, |notice| matches!(notice, MapNotice::StyleFailed));
+        engine.show_location(Some(Location { at: inside, accuracy: 0.0, heading: None }));
+        shows(LOCATION_COLOR);
+        engine.set_offline(false);
+    }
+
     server.stop();
     let requested = server.tiles.load(Ordering::SeqCst);
 
@@ -213,20 +253,57 @@ fn a_downloaded_region_draws_without_a_network() {
         wait_for(&engine, &notices, |notice| matches!(notice, MapNotice::Frame(frame) if center_pixel(frame) == color));
     };
     shows(TILE_COLOR);
-    engine.show_location(Some(Location { at: inside, accuracy: 30.0 }));
+    engine.show_location(Some(Location { at: inside, accuracy: 30.0, heading: None }));
     shows(LOCATION_COLOR);
     engine.show_location(None);
     shows(TILE_COLOR);
 
+    // The map turns with someone who goes east, and back with a fit.
+    let bearing = |wanted: f64| {
+        wait_for(&engine, &notices, |notice| {
+            matches!(notice, MapNotice::Bearing(bearing) if (bearing - wanted + 180.0).rem_euclid(360.0) - 180.0 < 1.0
+                && (bearing - wanted + 180.0).rem_euclid(360.0) - 180.0 > -1.0)
+        });
+    };
+    engine.show_location(Some(Location { at: inside, accuracy: 0.0, heading: None }));
+    engine.follow(Follow { bearing: Some(90.0), zoom: None, pitch: 40.0, looks_ahead: true });
+    bearing(90.0);
+    // And goes along, with the location always at the same place of the screen.
+    let beside = at(17.3852, 78.4862);
+    engine.show_location(Some(Location { at: beside, accuracy: 0.0, heading: None }));
+    engine.follow(Follow { bearing: Some(90.0), zoom: None, pitch: 0.0, looks_ahead: false });
+    let begun = Instant::now();
+    wait_for(&engine, &notices, |notice| {
+        matches!(notice, MapNotice::Frame(frame) if begun.elapsed() > Duration::from_millis(1500)
+            && center_pixel(frame) == LOCATION_COLOR)
+            || matches!(notice, MapNotice::Viewport { bounds, .. } if bounds.center().metres_to(beside) < 2.0)
+    });
+    engine.stop_following();
+    engine.show_location(None);
+    engine.turn_to(45.0);
+    bearing(45.0);
+    engine.fit(vec![inside], Margins::default());
+    bearing(0.0);
+
+    // Margins that leave less than there is: the place is in what is left.
+    engine.fit(vec![inside], Margins { top: 40.0, bottom: 400.0, sides: 200.0 });
+    wait_for(&engine, &notices, |notice| match notice {
+        MapNotice::Viewport { bounds, .. } => bounds.contains(inside) && bounds.center().latitude() < 17.3849,
+        MapNotice::Problem(problem) => panic!("{problem}"),
+        _ => false,
+    });
+    engine.fly_to(inside, 13.0);
+    shows(TILE_COLOR);
+
     // A way through the middle, the same way far off, and a fit that brings it back.
     let line = vec![at(17.385, 78.476), at(17.385, 78.496)];
-    engine.show_route(Some(DrawnRoute { line: line.clone(), on_roads: true }));
+    engine.show_route(vec![DrawnRoute { line: line.clone(), on_roads: true }]);
     shows(ROUTE_COLOR);
     engine.fly_to(at(17.40, 78.486), 13.0);
     shows(TILE_COLOR);
     engine.fit(line, Margins::default());
     shows(ROUTE_COLOR);
-    engine.show_route(None);
+    engine.show_route(Vec::new());
     shows(TILE_COLOR);
 
     // A marker with a picture of the app's own.

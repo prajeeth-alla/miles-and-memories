@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use mm_domain::{
-    Activity, ActivityId, Coordinate, Expense, ExpenseId, Member, MemberId, Payment, PaymentId, Trip, TripId,
+    Activity, ActivityId, Coordinate, Expense, ExpenseId, Member, MemberId, Payment, PaymentId, PlaceKind, Trip, TripId,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::de::DeserializeOwned;
@@ -202,17 +202,18 @@ impl Storage {
         activity.validate(trip).map_err(invalid)?;
         let saved = self.connection.execute(
             "INSERT INTO activities (id, trip_id, day, position, title, notes, start_time, end_time, travel_minutes,
-                 latitude, longitude, estimated_cost)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                 latitude, longitude, estimated_cost, kind, place_name, address, done)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
              ON CONFLICT (id) DO UPDATE SET day = excluded.day, position = excluded.position, title = excluded.title,
                  notes = excluded.notes, start_time = excluded.start_time, end_time = excluded.end_time,
                  travel_minutes = excluded.travel_minutes, latitude = excluded.latitude,
-                 longitude = excluded.longitude, estimated_cost = excluded.estimated_cost
+                 longitude = excluded.longitude, estimated_cost = excluded.estimated_cost, kind = excluded.kind,
+                 place_name = excluded.place_name, address = excluded.address, done = excluded.done
                  WHERE trip_id = excluded.trip_id",
             params![
                 text(&activity.id)?,
                 text(&activity.trip)?,
-                text(&activity.day)?,
+                optional_text(activity.day.as_ref())?,
                 activity.position,
                 activity.title,
                 activity.notes,
@@ -221,13 +222,17 @@ impl Storage {
                 activity.travel_minutes,
                 activity.place.map(Coordinate::latitude),
                 activity.place.map(Coordinate::longitude),
-                activity.estimated_cost
+                activity.estimated_cost,
+                activity.kind.key(),
+                activity.place_name,
+                activity.address,
+                activity.done
             ],
         )?;
         of_its_trip(saved)
     }
 
-    /// By day, in the order that people gave them.
+    /// Ideas first, then by day, in the order that people gave them.
     pub fn activities(&self, trip: TripId) -> Result<Vec<Activity>, StorageError> {
         let sql = "SELECT * FROM activities WHERE trip_id = ?1 ORDER BY day, position, id";
         all(&self.connection, sql, [trip.to_string()], |row| {
@@ -235,7 +240,7 @@ impl Storage {
             Ok(Activity {
                 id: read(row, "id")?,
                 trip: read(row, "trip_id")?,
-                day: read(row, "day")?,
+                day: read_optional(row, "day")?,
                 position: row.get("position")?,
                 title: row.get("title")?,
                 notes: row.get("notes")?,
@@ -247,6 +252,10 @@ impl Storage {
                     _ => None,
                 },
                 estimated_cost: row.get("estimated_cost")?,
+                kind: PlaceKind::from_key(&row.get::<_, String>("kind")?),
+                place_name: row.get("place_name")?,
+                address: row.get("address")?,
+                done: row.get("done")?,
             })
         })
     }
@@ -509,7 +518,7 @@ pub(crate) mod tests {
         let activity = Activity {
             id: ActivityId::generate(),
             trip: trip.id,
-            day: trip.end,
+            day: Some(trip.end),
             position: 3,
             title: "Fort Aguada".into(),
             notes: "Bring water".into(),
@@ -518,8 +527,14 @@ pub(crate) mod tests {
             travel_minutes: Some(25),
             place: Some(Coordinate::new(15.4989, 73.7655).unwrap()),
             estimated_cost: Some(20_000),
+            kind: PlaceKind::Sight,
+            place_name: "Aguada Fort".into(),
+            address: "Candolim".into(),
+            done: true,
         };
         storage.save_activity(&activity, &trip).unwrap();
+        let idea = Activity { id: ActivityId::generate(), day: None, place: None, done: false, ..activity.clone() };
+        storage.save_activity(&idea, &trip).unwrap();
         let expense = expense(&trip, &members);
         storage.save_expense(&expense, 9).unwrap();
         let payment = Payment {
@@ -536,7 +551,7 @@ pub(crate) mod tests {
 
         assert_eq!(storage.trips().unwrap(), std::slice::from_ref(&trip));
         assert_eq!(storage.members(trip.id).unwrap(), members);
-        assert_eq!(storage.activities(trip.id).unwrap(), [activity]);
+        assert_eq!(storage.activities(trip.id).unwrap(), [idea, activity]);
         assert_eq!(storage.expenses(trip.id).unwrap(), [expense]);
         assert_eq!(storage.payments(trip.id).unwrap(), [payment]);
         let ledger = ledger(&storage.expenses(trip.id).unwrap(), &storage.payments(trip.id).unwrap());
@@ -613,7 +628,7 @@ pub(crate) mod tests {
                 let activity = Activity {
                     id,
                     trip: trip.id,
-                    day: trip.start,
+                    day: Some(trip.start),
                     position: 0,
                     title: title.into(),
                     notes: String::new(),
@@ -622,6 +637,10 @@ pub(crate) mod tests {
                     travel_minutes: None,
                     place: None,
                     estimated_cost: None,
+                    kind: PlaceKind::Other,
+                    place_name: String::new(),
+                    address: String::new(),
+                    done: false,
                 };
                 storage.save_activity(&activity, &trip).unwrap();
                 id

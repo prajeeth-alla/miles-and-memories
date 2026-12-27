@@ -5,6 +5,10 @@ export enum Problem {
     nobody, shares, percent, payers, same-person, failed
 }
 
+export enum TravelMode { drive, motorbike, cycle, walk }
+
+export enum ExploreTrouble { none, unreachable, busy, nothing, no-route }
+
 export struct PlaceItem {
     id: string,
     name: string,
@@ -81,19 +85,45 @@ export struct TripItem {
 export struct ActivityItem {
     id: string,
     title: string,
-    time: string,
+    // Empty without a time.
+    start: string,
+    end: string,
+    place: string,
     detail: string,
     notes: string,
     warning: string,
-    on-map: bool,
+    // A position in Kinds.all.
+    kind: int,
+    done: bool,
+    // Among the day's stops on the map, from 1. 0 has no place.
+    number: int,
+    // From the stop before it, or empty.
+    way: string,
+    // By road, and not just in a straight line.
+    way-known: bool,
     first: bool,
     last: bool,
 }
 
 export struct DayItem {
     title: string,
+    // For its tile: Sat, 27, Feb.
+    weekday: string,
+    number: int,
+    month: string,
     day: Date,
+    today: bool,
+    summary: string,
+    names: string,
     activities: [ActivityItem],
+    // How many are on the map.
+    stops: int,
+    missing-ways: bool,
+    has-times: bool,
+    // The times say another order.
+    can-sort: bool,
+    // Words for a shorter order, if there is one.
+    shorter: string,
 }
 
 export struct ExpenseItem {
@@ -157,6 +187,9 @@ export struct ActivityForm {
     id: string,
     title: string,
     notes: string,
+    kind: int,
+    // Without a day yet.
+    idea: bool,
     day: Date,
     starts: bool,
     start: Time,
@@ -164,7 +197,9 @@ export struct ActivityForm {
     end: Time,
     travel: string,
     cost: string,
+    has-place: bool,
     place: string,
+    place-detail: string,
 }
 
 export struct ExpenseForm {
@@ -207,6 +242,23 @@ export global Trips {
     in property <[ExpenseItem]> expenses;
     in property <[BudgetItem]> budget;
     in property <string> planned;
+    in property <string> progress;
+    in property <[ActivityItem]> ideas;
+    // The day that the plan shows, -1 for all and -2 for the ideas.
+    in-out property <int> day: -1;
+    in property <TravelMode> mode;
+    in property <bool> finding;
+    in property <ExploreTrouble> way-trouble;
+    // Whose order was changed with a button that can take it back, or -1.
+    in property <int> undo-day: -1;
+    // The day that the map shows.
+    in property <DayItem> map-day;
+    in property <bool> map-first;
+    in property <bool> map-last;
+    in-out property <int> map-stop: -1;
+    // Which trip gets the place on the card.
+    in property <[TripItem]> choices;
+    in-out property <bool> choosing;
     in property <[MemberItem]> members;
     in property <[string]> member-names;
     in property <[BalanceItem]> balances;
@@ -237,11 +289,30 @@ export global Trips {
     callback start-moved(Date);
 
     callback new-activity(Date);
+    callback new-idea;
     callback edit-activity(string);
     callback save-activity;
     callback delete-activity(string);
     callback move-activity(string, int);
     callback show-activity(string);
+    callback cancel-activity;
+    callback title-typed;
+    callback pick-kind(int);
+    callback find-place;
+    callback clear-place;
+    callback toggle-done(string);
+
+    callback set-mode(TravelMode);
+    callback find-ways(int);
+    callback sort-day(int);
+    callback shorten-day(int);
+    callback undo-order;
+    callback show-day(int);
+    callback turn-day(int);
+    callback choose-stop(int);
+    callback open-map-day;
+    // An empty one is a trip that is still to be made.
+    callback add-to-trip(string);
 
     callback new-expense;
     callback edit-expense(string);
@@ -257,17 +328,79 @@ export global Trips {
     callback delete-payment(string);
 }
 
-export enum Panel { none, place, finds, route }
+export enum Panel { none, place, finds, route, day, guide }
+
+export enum TurnKind {
+    depart, straight, slight-left, left, sharp-left, slight-right, right, sharp-right, u-turn, keep-left, keep-right,
+    merge, roundabout, arrive
+}
+
+export struct StepItem {
+    turn: TurnKind,
+    text: string,
+    distance: string,
+}
+
+export struct VoiceItem {
+    // The phone's name for it, which nobody wants to read.
+    name: string,
+    title: string,
+    online: bool,
+}
+
+// The guidance along a route, its voice, and the compass.
+export global Guiding {
+    in property <TurnKind> turn;
+    in property <string> distance;
+    in property <string> instruction;
+    in property <bool> has-then;
+    in property <TurnKind> then;
+    in property <string> distance-left;
+    in property <string> time-left;
+    in property <string> arrival;
+    in property <string> destination;
+    in property <bool> arrived;
+    // Away from the way, and asking for another, or without an answer.
+    in property <bool> seeking;
+    in property <bool> trouble;
+    in property <bool> lost;
+    // Of the route on the map.
+    in property <[StepItem]> steps;
+    in-out property <bool> listing;
+
+    // Whether this system reads texts out for the app.
+    in property <bool> has-voices;
+    in property <bool> muted;
+    // Its name, or nothing for the phone's own choice.
+    in property <string> voice;
+    in property <[VoiceItem]> voices;
+    in property <bool> voices-loaded;
+    in-out property <bool> choosing-voice;
+
+    // What is up on the map, in degrees from north.
+    in property <float> bearing;
+    in property <bool> north-up;
+    // The map turns with the phone.
+    in property <bool> compass;
+
+    // From here along the route, or to the place on the card.
+    callback start;
+    callback start-there;
+    callback stop;
+    callback set-muted(bool);
+    callback open-voices;
+    callback pick-voice(string);
+    callback open-voice-settings;
+    callback turn-map;
+}
+
+export enum MapType { standard, satellite, terrain, light, dark }
 
 // Which place a search is for.
-export enum SearchFor { place, start, end }
+export enum SearchFor { place, start, end, stop }
 
 // Where a search looks.
 export enum Scope { anywhere, map, near-me }
-
-export enum TravelMode { drive, cycle, walk }
-
-export enum ExploreTrouble { none, unreachable, busy, nothing, no-route }
 
 export struct SpotItem {
     title: string,
@@ -278,6 +411,8 @@ export struct SpotItem {
     saved: bool,
     // The phone's own position.
     here: bool,
+    // Chosen lately.
+    recent: bool,
 }
 
 // The search, the card of a place, and the way between two.
@@ -293,6 +428,14 @@ export global Explore {
     in-out property <Scope> scope;
     in-out property <bool> nearest;
     in property <bool> knows-location;
+    // Whether this system can tell where the phone is.
+    in property <bool> can-find-location;
+    callback use-location();
+    // Whether the phone has voice input.
+    in property <bool> can-listen;
+    callback listen;
+    in property <bool> has-recent;
+    callback forget-recent;
 
     in-out property <Panel> panel;
     in property <[SpotItem]> finds;
@@ -308,8 +451,18 @@ export global Explore {
     in property <string> straight;
     in property <string> distance;
     in property <string> time;
+    // On the clock, if one starts now.
+    in property <string> arrival;
     in property <bool> routing;
+    // What its drawer covers of the map.
+    in-out property <length> route-height;
     in property <ExploreTrouble> route-trouble;
+
+    in property <MapType> map-type;
+    in property <bool> shows-saved: true;
+    in-out property <bool> choosing-map;
+    callback set-map-type(MapType);
+    callback set-shows-saved(bool);
 
     callback open-search(SearchFor);
     callback typed;
@@ -323,17 +476,18 @@ export global Explore {
     callback close-finds;
     // Saves the place, or opens what was saved.
     callback keep;
+    // Lets a trip be chosen for the place on the card.
+    callback add-to-trip;
     // From here to the place on the card, or to one that is still to be found.
     callback directions;
     callback swap;
     callback set-mode(TravelMode);
     // For systems where the UI can't open one itself.
     callback open-link(string);
-    public function fix-the-map() {
-        if (!Platform.open-url("https://www.openstreetmap.org/fixthemap")) {
-            root.open-link("https://www.openstreetmap.org/fixthemap");
-        }
+    public function open(url: string) {
+        if (!Platform.open-url(url)) { root.open-link(url); }
     }
+    public function fix-the-map() { root.open("https://www.openstreetmap.org/fixthemap"); }
 }
 
 export enum LocationTrouble { none, denied, off }

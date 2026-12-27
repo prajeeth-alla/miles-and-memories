@@ -69,6 +69,27 @@ impl Currency {
             decimals => format!("{sign}{whole}.{rest:0decimals$}"),
         }
     }
+
+    /// The number to read: `1,250.50`, and `1,00,000.00` where people count
+    /// in lakhs.
+    #[must_use]
+    pub fn grouped(self, amount: Minor) -> String {
+        let plain = self.plain(amount);
+        let start = usize::from(amount < 0);
+        let end = plain.find('.').unwrap_or(plain.len());
+        let lakhs = matches!(self.code(), "INR" | "PKR" | "BDT" | "NPR" | "LKR" | "BTN");
+        let mut text = String::with_capacity(plain.len() + 6);
+        for (at, digit) in plain.char_indices() {
+            if at > start && at < end {
+                let left = end - at;
+                if left == 3 || left > 3 && (left - 3).is_multiple_of(if lakhs { 2 } else { 3 }) {
+                    text.push(',');
+                }
+            }
+            text.push(digit);
+        }
+        text
+    }
 }
 
 impl FromStr for Currency {
@@ -142,6 +163,19 @@ mod tests {
         assert_eq!(plain("INR", -5), "-0.05");
         assert_eq!(plain("JPY", 1_250), "1250");
         assert_eq!(plain("KWD", 1), "0.001");
+    }
+
+    #[test]
+    fn long_amounts_are_grouped_as_people_read_them() {
+        let grouped = |currency: &str, amount| currency.parse::<Currency>().unwrap().grouped(amount);
+        assert_eq!(grouped("INR", 99_900), "999.00");
+        assert_eq!(grouped("INR", 5_000_000), "50,000.00");
+        assert_eq!(grouped("INR", 1_234_567_890), "1,23,45,678.90");
+        assert_eq!(grouped("INR", -10_000_000), "-1,00,000.00");
+        assert_eq!(grouped("USD", 123_456_789), "1,234,567.89");
+        assert_eq!(grouped("USD", -100_000), "-1,000.00");
+        assert_eq!(grouped("JPY", 1_250_000), "1,250,000");
+        assert_eq!(grouped("JPY", 0), "0");
     }
 
     #[test]

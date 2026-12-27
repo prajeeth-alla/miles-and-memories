@@ -44,8 +44,9 @@ pub struct Restored {
 }
 
 impl Backup {
-    /// Changes when an older app could no longer read the file.
-    const FORMAT: u32 = 1;
+    /// Changes when an older app could no longer read the file. Since 2 an
+    /// activity may have no day.
+    const FORMAT: u32 = 2;
 
     pub fn to_json(&self) -> Result<Vec<u8>, StorageError> {
         serde_json::to_vec(self).map_err(invalid)
@@ -65,6 +66,11 @@ impl Backup {
         }
         serde_json::from_slice(json).map_err(invalid)
     }
+}
+
+/// Settings that mean nothing on another phone, or are nobody else's business.
+fn stays_here(name: &str) -> bool {
+    name.starts_with("phone.")
 }
 
 impl Storage {
@@ -87,7 +93,7 @@ impl Storage {
                 app: App::MilesAndMemories,
                 format: Backup::FORMAT,
                 created_at_ms: now_ms,
-                settings: storage.settings()?,
+                settings: storage.settings()?.into_iter().filter(|(name, _)| !stays_here(name)).collect(),
                 places: storage.places()?,
                 trips: trips.collect::<Result<_, StorageError>>()?,
             })
@@ -101,7 +107,9 @@ impl Storage {
         self.atomically(|storage| {
             let mut restored = Restored::default();
             let here = storage.settings()?;
-            for (name, value) in backup.settings.iter().filter(|(name, _)| !here.contains_key(*name)) {
+            for (name, value) in
+                backup.settings.iter().filter(|(name, _)| !here.contains_key(*name) && !stays_here(name))
+            {
                 storage.set_setting(name, value)?;
             }
             let here = storage.places()?;
@@ -149,14 +157,26 @@ mod tests {
         Backup::from_json(json.to_string().as_bytes())
     }
 
+    fn idea(trip: &Trip) -> Activity {
+        let json = serde_json::json!({
+            "id": "0193f0a0-0000-7000-8000-000000000009", "trip": trip.id, "day": null, "position": 0,
+            "title": "Dudhsagar", "notes": "", "start": null, "end": null, "travel_minutes": null, "place": null,
+            "estimated_cost": null,
+        });
+        // As in a file from before stops had a kind.
+        serde_json::from_value(json).unwrap()
+    }
+
     fn full() -> Storage {
         let (storage, trip, members) = with_trip();
         let mut dinner = expense(&trip, &members);
         storage.save_expense(&dinner, 1).unwrap();
         dinner.title = "Late dinner".into();
         storage.save_expense(&dinner, 2).unwrap();
+        storage.save_activity(&idea(&trip), &trip).unwrap();
         storage.save_place(&SavedPlace::new("Fort", Coordinate::new(15.5, 73.8).unwrap(), 3).unwrap()).unwrap();
         storage.set_setting("currency", "INR").unwrap();
+        storage.set_setting("phone.voice", "en-in-x").unwrap();
         storage
     }
 
@@ -218,7 +238,7 @@ mod tests {
     fn other_files_and_newer_backups_are_refused() {
         assert!(matches!(Backup::from_json(b"{\"hello\": 1}"), Err(StorageError::Corrupt(_))));
         assert!(matches!(Backup::from_json(b"\xff\xd8\xff"), Err(StorageError::Corrupt(_))));
-        let newer = b"{\"app\": \"miles-and-memories\", \"format\": 2, \"anything\": []}";
-        assert!(matches!(Backup::from_json(newer), Err(StorageError::NewerSchema { found: 2, known: 1 })));
+        let newer = b"{\"app\": \"miles-and-memories\", \"format\": 3, \"anything\": []}";
+        assert!(matches!(Backup::from_json(newer), Err(StorageError::NewerSchema { found: 3, known: 2 })));
     }
 }

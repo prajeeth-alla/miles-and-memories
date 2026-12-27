@@ -48,6 +48,37 @@ impl Coordinate {
         let half = north * north + a.cos() * b.cos() * east * east;
         2.0 * EARTH * half.sqrt().min(1.0).asin()
     }
+
+    /// The direction to set out in, in degrees clockwise from north.
+    #[must_use]
+    pub fn heading_to(self, other: Self) -> f64 {
+        let (a, b) = (self.latitude.to_radians(), other.latitude.to_radians());
+        let east = (other.longitude - self.longitude).to_radians();
+        let (x, y) = (east.sin() * b.cos(), a.cos() * b.sin() - a.sin() * b.cos() * east.cos());
+        x.atan2(y).to_degrees().rem_euclid(360.0)
+    }
+
+    /// A part of the way to another one nearby: 0 is here and 1 is there.
+    #[must_use]
+    pub fn towards(self, other: Self, share: f64) -> Self {
+        let share = share.clamp(0.0, 1.0);
+        if share >= 1.0 {
+            return other;
+        }
+        let east = (other.longitude - self.longitude + 180.0).rem_euclid(360.0) - 180.0;
+        let latitude = self.latitude + (other.latitude - self.latitude) * share;
+        // Between two valid ones it is valid.
+        Self::new(latitude, self.longitude + east * share).unwrap_or(self)
+    }
+
+    /// So many metres further in a direction, for a few hundred metres.
+    #[must_use]
+    pub fn moved(self, metres: f64, heading: f64) -> Self {
+        let (east, north) = heading.to_radians().sin_cos();
+        let degrees = metres / 111_195.0;
+        let widening = self.latitude.to_radians().cos().max(0.01);
+        Self::new(self.latitude + degrees * north, self.longitude + degrees * east / widening).unwrap_or(self)
+    }
 }
 
 /// An area on the map. `west > east` means that it crosses the antimeridian,

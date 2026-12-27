@@ -1,6 +1,6 @@
 // Every text that Rust shows. Slint translates @tr() in .slint files only, so
 // Rust asks here instead of writing words of its own.
-import { AccountProblem, ExploreTrouble, Problem } from "models.slint";
+import { AccountProblem, ExploreTrouble, MapType, Problem, TurnKind } from "models.slint";
 
 export global Strings {
     public pure function region-name(number: int) -> string { @tr("Map area {}", number) }
@@ -21,6 +21,33 @@ export global Strings {
     public pure function no-server() -> string { @tr("This build has no server address") }
     public pure function checking() -> string { @tr("Checking…") }
 
+    // MARK: Map types
+
+    out property <[string]> map-types: [
+        @tr("Map type" => "Standard"), @tr("Map type" => "Satellite"), @tr("Map type" => "Terrain"),
+        @tr("Map type" => "Light"), @tr("Map type" => "Dark"),
+    ];
+    public pure function map-type-failed() -> string { @tr("This map type needs the internet the first time. The standard map is shown.") }
+    public pure function map-about(type: MapType) -> string {
+        type == MapType.satellite ? @tr("Pictures from space with roads and names. They show towns, coasts and forests, but not single houses. They need the internet: downloaded areas show their roads and names only.")
+        : type == MapType.terrain ? @tr("The standard map with the shadows of hills and valleys. The shadows need the internet.")
+        : type == MapType.light ? @tr("Pale colors, so that your own places and routes stand out.")
+        : type == MapType.dark ? @tr("Easy on the eyes at night.")
+        : @tr("Streets, places and nature in colors.")
+    }
+    // The names that the data's makers ask for, which no language changes.
+    pure function drawn-credit() -> string { "OpenFreeMap © OpenMapTiles Data from OpenStreetMap" }
+    public pure function map-credit(type: MapType) -> string {
+        type == MapType.satellite ? "EOxCloudless © EOX, modified Copernicus Sentinel data 2025 · " + root.drawn-credit()
+        : type == MapType.terrain ? "Heights: Mapzen, USGS, Copernicus and others · " + root.drawn-credit()
+        : root.drawn-credit()
+    }
+    public pure function map-credit-in-full(type: MapType) -> string {
+        type == MapType.satellite ? "EOxCloudless - https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2025), CC BY-NC-SA 4.0. " + root.drawn-credit()
+        : type == MapType.terrain ? "Terrain Tiles by Mapzen. ArcticDEM: DigitalGlobe, Inc., National Science Foundation awards 1043681, 1559691, 1542736. © Commonwealth of Australia (Geoscience Australia) 2017. © offene Daten Österreichs – DGM Österreich. Open Government Licence – Canada. Copernicus, European Union – EU-DEM. ETOPO1: U.S. NOAA. INEGI, Continental relief, 2016. © 2011 Crown copyright LINZ and the New Zealand Government. © Kartverket. © Environment Agency 2015. 3DEP, GMTED2010 and SRTM: U.S. Geological Survey. " + root.drawn-credit()
+        : root.drawn-credit()
+    }
+
     // MARK: Search and routes
 
     public pure function metres(count: int) -> string { @tr("{} m", count) }
@@ -40,6 +67,54 @@ export global Strings {
         : trouble == ExploreTrouble.no-route ? @tr("No road leads there.")
         : ""
     }
+
+    // MARK: Guidance, to read and to hear
+
+    pure function exit-number(exit: int) -> string {
+        exit == 1 ? @tr("At the roundabout, take the first exit")
+        : exit == 2 ? @tr("At the roundabout, take the second exit")
+        : exit == 3 ? @tr("At the roundabout, take the third exit")
+        : exit == 4 ? @tr("At the roundabout, take the fourth exit")
+        : exit > 4 ? @tr("At the roundabout, take exit {}", exit)
+        : @tr("Go through the roundabout")
+    }
+    pure function what(turn: TurnKind, exit: int) -> string {
+        turn == TurnKind.depart ? @tr("Set off")
+        : turn == TurnKind.slight-left ? @tr("Bear left")
+        : turn == TurnKind.left ? @tr("Turn left")
+        : turn == TurnKind.sharp-left ? @tr("Turn sharp left")
+        : turn == TurnKind.slight-right ? @tr("Bear right")
+        : turn == TurnKind.right ? @tr("Turn right")
+        : turn == TurnKind.sharp-right ? @tr("Turn sharp right")
+        : turn == TurnKind.u-turn ? @tr("Make a U-turn")
+        : turn == TurnKind.keep-left ? @tr("Keep left")
+        : turn == TurnKind.keep-right ? @tr("Keep right")
+        : turn == TurnKind.merge ? @tr("Merge")
+        : turn == TurnKind.roundabout ? root.exit-number(exit)
+        : @tr("Go straight")
+    }
+    public pure function instruction(turn: TurnKind, exit: int, road: string) -> string {
+        turn == TurnKind.arrive ? @tr("You reach your destination")
+        : road == "" ? root.what(turn, exit)
+        : turn == TurnKind.depart || turn == TurnKind.straight ? @tr("{0} on {1}", root.what(turn, exit), road)
+        : @tr("{0} onto {1}", root.what(turn, exit), road)
+    }
+    public pure function say-metres(count: int) -> string { @tr("{} metres", count) }
+    public pure function say-one-kilometre() -> string { @tr("1 kilometre") }
+    public pure function say-kilometres(count: string) -> string { @tr("{} kilometres", count) }
+    public pure function say-ahead(distance: string, instruction: string) -> string { @tr("In {0}: {1}.", distance, instruction) }
+    public pure function say-then(first: string, second: string) -> string { @tr("{0}. Then: {1}.", first, second) }
+    public pure function say-continue(distance: string, road: string) -> string {
+        road == "" ? @tr("Continue for {}.", distance) : @tr("Continue on {0} for {1}.", road, distance)
+    }
+    public pure function say-arrived() -> string { @tr("You have arrived.") }
+    public pure function voice-sample() -> string { @tr("In 200 metres: Turn left.") }
+    public pure function voice-name(country: string, number: int) -> string {
+        country == "" ? @tr("Voice {}", number) : @tr("{0} · voice {1}", country, number)
+    }
+    public pure function no-steps() -> string { @tr("This way has no directions to follow.") }
+    public pure function no-compass() -> string { @tr("This phone has no compass. Turn the map with two fingers.") }
+    public pure function say-where() -> string { @tr("Say a place or an address") }
 
     // MARK: Account
 
@@ -109,7 +184,19 @@ export global Strings {
     public pure function too-far(other: string, minutes: int) -> string {
         @tr("{n} minute short to get here from “{0}”" | "{n} minutes short to get here from “{0}”" % minutes, other)
     }
-    public pure function travel(minutes: int) -> string { @tr("{n} min on the way" | "{n} min on the way" % minutes) }
+    public pure function stops(count: int) -> string { @tr("{n} stop" | "{n} stops" % count) }
+    public pure function nothing-planned() -> string { @tr("Nothing planned yet") }
+    public pure function done(done: int, all: int) -> string { @tr("{0} of {1} done", done, all) }
+    public pure function way(time: string, distance: string) -> string { @tr("{0} · {1}", time, distance) }
+    public pure function straight(distance: string) -> string { @tr("{} in a straight line", distance) }
+    public pure function on-the-way(time: string) -> string { @tr("{} on the way", time) }
+    public pure function shorter(distance: string) -> string { @tr("Another order makes the way about {} shorter.", distance) }
+    out property <[string]> weekdays-short: [
+        @tr("short weekday" => "Mon"), @tr("short weekday" => "Tue"), @tr("short weekday" => "Wed"),
+        @tr("short weekday" => "Thu"), @tr("short weekday" => "Fri"), @tr("short weekday" => "Sat"),
+        @tr("short weekday" => "Sun"),
+    ];
+    public pure function as-by-car() -> string { @tr("The way and the time for a motorbike are those of a car.") }
     public pure function estimated(amount: string) -> string { @tr("about {}", amount) }
     public pure function planned(amount: string) -> string { @tr("Estimated for the plan: {}", amount) }
 

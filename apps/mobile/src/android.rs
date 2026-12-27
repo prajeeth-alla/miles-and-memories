@@ -5,13 +5,13 @@ use std::os::fd::{FromRawFd, OwnedFd};
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
-use jni::objects::{JByteArray, JObject, JValue};
+use jni::objects::{JByteArray, JObject, JString, JValue};
 use jni::sys::{jclass, jint};
 use jni::{jni_sig, jni_str};
 use slint::android::AndroidApp;
 use slint::android::android_activity::{MainEvent, PollEvent};
 
-use crate::app::Failure;
+use crate::app::{Controller, Failure, with_controller};
 use crate::backup::Purpose;
 use crate::location::LocationNews;
 
@@ -91,6 +91,81 @@ pub(crate) fn open_location_settings(permission: bool) {
         env.call_method(activity, jni_str!("openLocationSettings"), jni_sig!("(Z)V"), &[JValue::Bool(permission)])?;
         Ok(())
     }));
+}
+
+/// While someone is guided, the screen stays on.
+pub(crate) fn guide(on: bool) {
+    report(with_activity(|env, activity| {
+        env.call_method(activity, jni_str!("guide"), jni_sig!("(Z)V"), &[JValue::Bool(on)])?;
+        Ok(())
+    }));
+}
+
+/// Follows the way the phone points, which `Controller::points_to` gets.
+/// False if the phone has no compass.
+pub(crate) fn follow_compass(on: bool) -> bool {
+    let has = with_activity(|env, activity| {
+        Ok(env.call_method(activity, jni_str!("followCompass"), jni_sig!("(Z)Z"), &[JValue::Bool(on)])?.z()?)
+    });
+    has.unwrap_or(false)
+}
+
+/// `Controller::voices_ready` hears when they are there.
+pub(crate) fn load_voices() {
+    call(jni_str!("loadVoices"));
+}
+
+pub(crate) fn hush() {
+    call(jni_str!("hush"));
+}
+
+pub(crate) fn open_voice_settings() {
+    call(jni_str!("openVoiceSettings"));
+}
+
+pub(crate) fn voices() -> String {
+    text(jni_str!("voices"))
+}
+
+/// Reads it out, with the voice of this name or with the phone's usual one.
+pub(crate) fn say(words: &str, voice: &str) {
+    report(with_activity(|env, activity| {
+        let (words, voice) = (env.new_string(words)?, env.new_string(voice)?);
+        let arguments = [JValue::Object(&words), JValue::Object(&voice)];
+        env.call_method(activity, jni_str!("say"), jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"), &arguments)?;
+        Ok(())
+    }));
+}
+
+pub(crate) fn can_listen() -> bool {
+    let can = with_activity(|env, activity| {
+        Ok(env.call_method(activity, jni_str!("canListen"), jni_sig!("()Z"), &[])?.z()?)
+    });
+    can.unwrap_or(false)
+}
+
+/// Opens the phone's voice input.
+pub(crate) fn listen(prompt: &str) {
+    report(with_activity(|env, activity| {
+        let prompt = env.new_string(prompt)?;
+        env.call_method(activity, jni_str!("listen"), jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&prompt)])?;
+        Ok(())
+    }));
+}
+
+fn call(method: &'static jni::strings::JNIStr) {
+    report(with_activity(|env, activity| {
+        env.call_method(activity, method, jni_sig!("()V"), &[])?;
+        Ok(())
+    }));
+}
+
+fn text(method: &'static jni::strings::JNIStr) -> String {
+    let text = with_activity(|env, activity| {
+        let text = env.call_method(activity, method, jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
+        env.cast_local::<JString>(text)?.try_to_string(env)
+    });
+    text.unwrap_or_default()
 }
 
 pub(crate) fn open_link(url: &str) {
@@ -175,10 +250,39 @@ extern "system" fn Java_app_milesandmemories_Locator_located(
     latitude: f64,
     longitude: f64,
     accuracy: f32,
+    speed: f32,
+    direction: f32,
 ) {
-    if let Some(location) = crate::location::location(latitude, longitude, accuracy) {
-        crate::location::arrived(LocationNews::At(location));
+    if let Some(location) = crate::location::location(latitude, longitude, accuracy, direction) {
+        let speed = speed.is_finite().then(|| speed.max(0.0).into());
+        crate::location::arrived(LocationNews::At(location, speed));
     }
+}
+
+/// `Compass.pointsTo`.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_milesandmemories_Compass_pointsTo(
+    _env: *mut jni::sys::JNIEnv,
+    _class: jclass,
+    degrees: f64,
+) {
+    tell(move |controller| controller.points_to(degrees));
+}
+
+/// `Speaker.voicesReady`.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_milesandmemories_Speaker_voicesReady(_env: *mut jni::sys::JNIEnv, _class: jclass) {
+    tell(|controller| controller.voices_ready(&voices()));
+}
+
+/// `MainActivity.wordsHeard`.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_milesandmemories_MainActivity_wordsHeard(_env: *mut jni::sys::JNIEnv, _class: jclass) {
+    tell(|controller| controller.words_heard(&text(jni_str!("heard"))));
+}
+
+fn tell(news: impl FnOnce(&Controller) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || with_controller(|controller| news(controller)));
 }
 
 /// `Locator.stateChanged`. The same numbers are in Locator.java.

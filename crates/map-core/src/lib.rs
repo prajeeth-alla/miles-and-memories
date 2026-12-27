@@ -5,13 +5,16 @@
 //! frame to the app as pixels.
 
 mod engine;
+mod glide;
 mod region;
+mod style;
 
 pub use engine::{
-    DrawnRoute, Frame, FrameTimings, Label, Location, MapConfig, MapEngine, MapNotice, Margins, Marker, MarkerImage,
-    Pinch, Pointer, PointerAction, Tap,
+    DrawnRoute, Follow, Frame, FrameTimings, HEADING_IMAGE, Label, Location, MapConfig, MapEngine, MapNotice, Margins,
+    Marker, MarkerImage, Pinch, Pointer, PointerAction, Tap,
 };
 pub use region::{DownloadLimits, RegionError, RegionEstimate, RegionPlan, RegionProgress, SavedRegion};
+pub use style::{Ground, MapStyle, TileSource};
 
 /// Gives the engine the app's Java VM and context, which its HTTP requests go
 /// through. Call it once, before [`MapEngine::start`].

@@ -26,7 +26,11 @@ final class Locator implements LocationListener {
     private static final int DENIED = 2;
     private static final int OFF = 3;
 
-    private static final long INTERVAL_MS = 2_000;
+    private static final long INTERVAL_MS = 1_000;
+    /** Slower than this, in metres a second, a direction of travel is a guess. */
+    private static final float MOVING = 0.8f;
+    /** A direction that may be off by more than this, in degrees, is a guess too. */
+    private static final float SURE = 25f;
     private static final long RECENT_NS = 60_000_000_000L;
     private static final String[] PERMISSIONS = {
         Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION
@@ -34,13 +38,16 @@ final class Locator implements LocationListener {
 
     private final Activity activity;
     private final LocationManager manager;
+    private final Compass compass;
 
-    Locator(Activity activity) {
+    Locator(Activity activity, Compass compass) {
         this.activity = activity;
+        this.compass = compass;
         manager = activity.getSystemService(LocationManager.class);
     }
 
-    private static native void located(double latitude, double longitude, float accuracy);
+    /** Speed and direction are NaN where they aren't known. */
+    private static native void located(double latitude, double longitude, float accuracy, float speed, float direction);
 
     private static native void stateChanged(int state);
 
@@ -122,7 +129,16 @@ final class Locator implements LocationListener {
 
     @Override
     public void onLocationChanged(Location at) {
-        located(at.getLatitude(), at.getLongitude(), at.hasAccuracy() ? at.getAccuracy() : 0);
+        compass.isAt(at);
+        float speed = at.hasSpeed() ? at.getSpeed() : Float.NaN;
+        boolean sure = !at.hasBearingAccuracy() || at.getBearingAccuracyDegrees() <= SURE;
+        boolean moving = at.hasBearing() && sure && speed > MOVING;
+        located(
+                at.getLatitude(),
+                at.getLongitude(),
+                at.hasAccuracy() ? at.getAccuracy() : 0,
+                speed,
+                moving ? at.getBearing() : Float.NaN);
     }
 
     @Override

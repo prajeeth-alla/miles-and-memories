@@ -1,22 +1,25 @@
 import { Motion, Theme } from "theme.slint";
 import { PlaceFormPage, SavedPage } from "places.slint";
-import { KindLook, Kinds } from "kinds.slint";
+import { Digits, KindLook, Kinds } from "kinds.slint";
 import { MapPage } from "map.slint";
 import { SettingsPage } from "settings.slint";
 import { Picker, PickerKind, PickerSheet } from "pickers.slint";
 import { TripFormPage, TripsPage } from "trips.slint";
-import { ActivityFormPage, ExpenseFormPage, MemberFormPage, PaymentFormPage, TripPage } from "trip.slint";
+import { ActivityFormPage, TripChoice } from "plan.slint";
+import { VoiceSheet } from "guide.slint";
+import { SearchPage } from "explore.slint";
+import { ExpenseFormPage, MemberFormPage, PaymentFormPage, TripPage } from "trip.slint";
 import { CodePage, EmailPage } from "account.slint";
 import { Button, Glass, Label, Sheet, Title } from "components.slint";
 import {
-    Accounts, AccountProblem, AccountStep, Explore, ExploreTrouble, Grouping, KindCount, LocationTrouble, Panel, PlaceForm, PlaceGroup, Places, Scope, SearchFor, SpotItem, TravelMode, ActivityItem, BalanceItem, BudgetItem, DayItem, ExpenseItem, Form, MemberItem, PaymentItem, PersonRow, PlaceItem,
+    Accounts, AccountProblem, AccountStep, Explore, ExploreTrouble, Guiding, StepItem, TurnKind, VoiceItem, Grouping, KindCount, LocationTrouble, MapType, Panel, PlaceForm, PlaceGroup, Places, Scope, SearchFor, SpotItem, TravelMode, ActivityItem, BalanceItem, BudgetItem, DayItem, ExpenseItem, Form, MemberItem, PaymentItem, PersonRow, PlaceItem,
     PointerPhase, Problem, RegionItem, SplitKind, TransferItem, TripItem, Trips
 } from "models.slint";
 
 import { Strings } from "strings.slint";
 
 export {
-    Accounts, AccountProblem, AccountStep, Explore, ExploreTrouble, Grouping, KindCount, LocationTrouble, Panel, PlaceForm, PlaceGroup, Places, Scope, SearchFor, SpotItem, TravelMode, KindLook, Kinds, Motion, ActivityItem, BalanceItem, BudgetItem, DayItem, ExpenseItem, Form, MemberItem, PaymentItem, PersonRow, PlaceItem,
+    Accounts, AccountProblem, AccountStep, Explore, ExploreTrouble, Guiding, StepItem, TurnKind, VoiceItem, Grouping, KindCount, LocationTrouble, MapType, Panel, PlaceForm, PlaceGroup, Places, Scope, SearchFor, SpotItem, TravelMode, Digits, KindLook, Kinds, Motion, ActivityItem, BalanceItem, BudgetItem, DayItem, ExpenseItem, Form, MemberItem, PaymentItem, PersonRow, PlaceItem,
     PointerPhase, Problem, RegionItem, SplitKind, Strings, TransferItem, TripItem, Trips
 }
 
@@ -32,6 +35,9 @@ component NavItem inherits Rectangle {
     accessible-label: root.text;
     accessible-item-selected: root.current;
     accessible-action-default => { root.clicked(); }
+    // Equal parts, as the mark behind the current one has.
+    min-width: 0;
+    preferred-width: 0;
     horizontal-stretch: 1;
 
     VerticalLayout {
@@ -64,7 +70,6 @@ export component App inherits Window {
 
     in-out property <Page> page: Page.map;
 
-    in property <[PlaceItem]> places;
     in property <[RegionItem]> regions;
     in property <image> map-frame;
     in property <string> estimate;
@@ -109,10 +114,20 @@ export component App inherits Window {
     function back() -> bool {
         if (Picker.kind != PickerKind.none) {
             Picker.kind = PickerKind.none;
+        } else if (Guiding.choosing-voice) {
+            Guiding.choosing-voice = false;
+        } else if (Guiding.listing) {
+            Guiding.listing = false;
+        } else if (Explore.searching) {
+            Explore.searching = false;
         } else if (Places.form-open) {
             Places.form-open = false;
+        } else if (Trips.form == Form.activity) {
+            Trips.cancel-activity();
         } else if (Trips.form != Form.none) {
             Trips.form = Form.none;
+        } else if (Trips.choosing) {
+            Trips.choosing = false;
         } else if (trip-page.deleting) {
             trip-page.deleting = false;
         } else if (Trips.open) {
@@ -120,14 +135,17 @@ export component App inherits Window {
         } else if (Accounts.step != AccountStep.none) {
             Accounts.step = Accounts.step == AccountStep.code ? AccountStep.email : AccountStep.none;
             Accounts.problem = AccountProblem.none;
-        } else if (Explore.searching) {
-            Explore.searching = false;
+        } else if (Explore.choosing-map) {
+            Explore.choosing-map = false;
         } else if (root.location-trouble != LocationTrouble.none) {
             root.location-trouble = LocationTrouble.none;
         } else if (root.downloads-open) {
             root.downloads-open = false;
         } else if (root.page != Page.map) {
             root.page = Page.map;
+        } else if (Explore.panel == Panel.day) {
+            // Where it was opened.
+            Trips.open-map-day();
         } else if (Explore.panel != Panel.none) {
             Explore.close();
         } else {
@@ -137,9 +155,13 @@ export component App inherits Window {
     }
     property <Form> form: Trips.form;
     // A field that goes with its form leaves the keys to nobody.
-    changed form => { keys.focus(); }
+    changed form => {
+        if (self.form == Form.none) { keys.focus(); }
+    }
     property <AccountStep> account-step: Accounts.step;
-    changed account-step => { keys.focus(); }
+    changed account-step => {
+        if (self.account-step == AccountStep.none || self.account-step == AccountStep.deleting) { keys.focus(); }
+    }
     property <bool> searching: Explore.searching;
     changed searching => {
         if (!self.searching) { keys.focus(); }
@@ -157,192 +179,198 @@ export component App inherits Window {
     property <length> keyboard: root.virtual-keyboard-size.height > 0 ? root.height - root.virtual-keyboard-position.y : 0px;
     property <length> nav-height: Theme.nav + root.safe-area-insets.bottom;
 
+    // The navigation makes room for what is open on the map.
+    property <float> nav-shown: root.page == Page.map && (Explore.panel != Panel.none || Explore.searching || Explore.choosing-map || Guiding.choosing-voice || Trips.choosing || root.downloads-open || root.location-trouble != LocationTrouble.none) ? 0 : 1;
+    animate nav-shown { duration: Theme.calm; easing: Theme.glide; }
+    property <length> form-inset: max(root.keyboard, root.safe-area-insets.bottom);
+
     keys := FocusScope {
         focus-on-click: false;
-        width: 0;
-        height: 0;
-        key-pressed(event) => { event.text == Key.Back && root.back() ? accept : reject }
-    }
-
-    pages := Rectangle {
-        x: 0;
-        y: 0;
         width: 100%;
-        height: root.height;
-        clip: true;
+        height: 100%;
+        // Around everything, so that the key gets here from any field.
+        key-pressed(event) => { event.text == Key.Back && root.back() ? accept : reject }
 
-        // All pages are in place, side by side, and the row slides.
-        Rectangle {
-            property <float> at: root.page == Page.map ? 0 : root.page == Page.trips ? 1 : root.page == Page.saved ? 2 : 3;
-            animate at { duration: Theme.calm; easing: Theme.glide; }
-            x: -self.at * pages.width;
+        pages := Rectangle {
+            x: 0;
             y: 0;
-            width: pages.width * 4;
-            height: pages.height;
+            width: 100%;
+            height: root.height;
+            clip: true;
 
-            MapPage {
-                x: 0;
-                width: pages.width;
-                height: 100%;
-                visible: parent.at < 1;
-                top-inset: root.safe-area-insets.top;
-                bottom-inset: root.keyboard;
-                nav-inset: root.nav-shown * root.nav-height;
-                system-inset: root.safe-area-insets.bottom;
-                frame: root.map-frame;
-                regions: root.regions;
-                estimate: root.estimate;
-                can-download: root.can-download;
-                problem: root.problem;
-                has-location: root.has-location;
-                locating: root.locating;
-                following: root.following;
-                location-trouble <=> root.location-trouble;
-                locate => { root.locate(); }
-                open-location-settings => { root.open-location-settings(); }
-                offline <=> root.offline;
-                downloads-open <=> root.downloads-open;
-                pointer(id, phase, x, y) => { root.map-pointer(id, phase, x, y); }
-                pinch(x, y, dx, dy, scale, turn) => { root.map-pinch(x, y, dx, dy, scale, turn); }
-                pinch-end => { root.map-pinch-end(); }
-                zoom(x, y, levels) => { root.map-zoom(x, y, levels); }
-                resized(width, height) => { root.map-resized(width, height); }
-                offline-changed(offline) => { root.offline-changed(offline); }
-                download => { root.download(); }
-                set-downloading(id, active) => { root.set-downloading(id, active); }
-                delete-region(id) => { root.delete-region(id); }
-            }
-            TripsPage {
-                x: pages.width;
-                width: pages.width;
-                height: 100%;
-                visible: parent.at > 0 && parent.at < 2;
-                top-inset: root.safe-area-insets.top;
-                bottom-inset: root.nav-height;
-            }
-            SavedPage {
-                x: pages.width * 2;
-                width: pages.width;
-                height: 100%;
-                visible: parent.at > 1 && parent.at < 3;
-                top-inset: root.safe-area-insets.top;
-                bottom-inset: root.nav-height;
-                regions: root.regions;
-                open-map => { root.page = Page.map; }
-                open-downloads => {
-                    root.page = Page.map;
-                    root.downloads-open = true;
-                    root.downloads-opened();
+            // All pages are in place, side by side, and the row slides.
+            Rectangle {
+                property <float> at: root.page == Page.map ? 0 : root.page == Page.trips ? 1 : root.page == Page.saved ? 2 : 3;
+                animate at { duration: Theme.calm; easing: Theme.glide; }
+                x: -self.at * pages.width;
+                y: 0;
+                width: pages.width * 4;
+                height: pages.height;
+
+                MapPage {
+                    x: 0;
+                    width: pages.width;
+                    height: 100%;
+                    visible: parent.at < 1;
+                    top-inset: root.safe-area-insets.top;
+                    bottom-inset: root.keyboard;
+                    nav-inset: root.nav-shown * root.nav-height;
+                    system-inset: root.safe-area-insets.bottom;
+                    frame: root.map-frame;
+                    regions: root.regions;
+                    estimate: root.estimate;
+                    can-download: root.can-download;
+                    problem: root.problem;
+                    has-location: root.has-location;
+                    locating: root.locating;
+                    following: root.following;
+                    location-trouble <=> root.location-trouble;
+                    locate => { root.locate(); }
+                    open-location-settings => { root.open-location-settings(); }
+                    offline <=> root.offline;
+                    downloads-open <=> root.downloads-open;
+                    pointer(id, phase, x, y) => { root.map-pointer(id, phase, x, y); }
+                    pinch(x, y, dx, dy, scale, turn) => { root.map-pinch(x, y, dx, dy, scale, turn); }
+                    pinch-end => { root.map-pinch-end(); }
+                    zoom(x, y, levels) => { root.map-zoom(x, y, levels); }
+                    resized(width, height) => { root.map-resized(width, height); }
+                    offline-changed(offline) => { root.offline-changed(offline); }
+                    download => { root.download(); }
+                    set-downloading(id, active) => { root.set-downloading(id, active); }
+                    delete-region(id) => { root.delete-region(id); }
+                }
+                TripsPage {
+                    x: pages.width;
+                    width: pages.width;
+                    height: 100%;
+                    visible: parent.at > 0 && parent.at < 2;
+                    top-inset: root.safe-area-insets.top;
+                    bottom-inset: root.nav-height;
+                }
+                SavedPage {
+                    x: pages.width * 2;
+                    width: pages.width;
+                    height: 100%;
+                    visible: parent.at > 1 && parent.at < 3;
+                    top-inset: root.safe-area-insets.top;
+                    bottom-inset: root.nav-height;
+                    regions: root.regions;
+                    open-map => { root.page = Page.map; }
+                    open-downloads => {
+                        root.page = Page.map;
+                        root.downloads-open = true;
+                        root.downloads-opened();
+                    }
+                }
+                SettingsPage {
+                    x: pages.width * 3;
+                    width: pages.width;
+                    height: 100%;
+                    visible: parent.at > 2;
+                    top-inset: root.safe-area-insets.top;
+                    bottom-inset: root.nav-height;
+                    has-backup-files: root.has-backup-files;
+                    backup-news: root.backup-news;
+                    back-up => { root.back-up(); }
+                    restore => { root.restore(); }
+                    build: root.build;
+                    startup: root.startup;
+                    frames: root.frames;
+                    storage: root.storage;
+                    server: root.server;
+                    server-configured: root.server-configured;
+                    check-server => { root.check-server(); }
+                    measure => { root.measure(); }
                 }
             }
-            SettingsPage {
-                x: pages.width * 3;
-                width: pages.width;
-                height: 100%;
-                visible: parent.at > 2;
-                top-inset: root.safe-area-insets.top;
-                bottom-inset: root.nav-height;
-                has-backup-files: root.has-backup-files;
-                backup-news: root.backup-news;
-                back-up => { root.back-up(); }
-                restore => { root.restore(); }
-                build: root.build;
-                startup: root.startup;
-                frames: root.frames;
-                storage: root.storage;
-                server: root.server;
-                server-configured: root.server-configured;
-                check-server => { root.check-server(); }
-                measure => { root.measure(); }
-            }
         }
-    }
 
-    // The navigation makes room for what is open on the map.
-    property <float> nav-shown: root.page == Page.map && (Explore.panel != Panel.none || Explore.searching) ? 0 : 1;
-    animate nav-shown { duration: Theme.calm; easing: Theme.glide; }
-    Glass {
-        x: 16px;
-        y: root.height - root.nav-shown * (self.height + 12px + root.safe-area-insets.bottom);
-        width: root.width - 32px;
-        height: 66px;
-        border-radius: 33px;
-        visible: root.nav-shown > 0;
-        TouchArea { }
-        Rectangle {
-            property <length> part: (parent.width - 12px) / 4;
-            x: 6px + self.part * (root.page == Page.map ? 0 : root.page == Page.trips ? 1 : root.page == Page.saved ? 2 : 3);
-            y: 6px;
-            width: self.part;
-            height: parent.height - 12px;
-            border-radius: self.height / 2;
-            background: Theme.accent.with-alpha(0.1);
-            animate x { duration: Theme.calm; easing: Theme.glide; }
-        }
-        HorizontalLayout {
-            padding-left: 6px;
-            padding-right: 6px;
-            NavItem {
-                text: @tr("Explore");
-                icon: @image-url("icons/map.svg");
-                current: root.page == Page.map;
-                clicked => { root.page = Page.map; }
+        Glass {
+            x: 16px;
+            y: root.height - root.nav-shown * (self.height + 12px + root.safe-area-insets.bottom);
+            width: root.width - 32px;
+            height: 66px;
+            border-radius: 33px;
+            visible: root.nav-shown > 0;
+            TouchArea { }
+            Rectangle {
+                property <length> part: (parent.width - 12px) / 4;
+                x: 6px + self.part * (root.page == Page.map ? 0 : root.page == Page.trips ? 1 : root.page == Page.saved ? 2 : 3);
+                y: 6px;
+                width: self.part;
+                height: parent.height - 12px;
+                border-radius: self.height / 2;
+                background: Theme.accent.with-alpha(0.1);
+                animate x { duration: Theme.calm; easing: Theme.glide; }
             }
-            NavItem {
-                text: @tr("Trips");
-                icon: @image-url("icons/trips.svg");
-                current: root.page == Page.trips;
-                clicked => { root.page = Page.trips; }
-            }
-            NavItem {
-                text: @tr("Saved");
-                icon: @image-url("icons/bookmark.svg");
-                current: root.page == Page.saved;
-                clicked => { root.page = Page.saved; }
-            }
-            NavItem {
-                text: @tr("Settings");
-                icon: @image-url("icons/settings.svg");
-                current: root.page == Page.settings;
-                clicked => { root.page = Page.settings; }
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                NavItem {
+                    text: @tr("Explore");
+                    icon: @image-url("icons/map.svg");
+                    current: root.page == Page.map;
+                    clicked => { root.page = Page.map; }
+                }
+                NavItem {
+                    text: @tr("Trips");
+                    icon: @image-url("icons/trips.svg");
+                    current: root.page == Page.trips;
+                    clicked => { root.page = Page.trips; }
+                }
+                NavItem {
+                    text: @tr("Saved");
+                    icon: @image-url("icons/bookmark.svg");
+                    current: root.page == Page.saved;
+                    clicked => { root.page = Page.saved; }
+                }
+                NavItem {
+                    text: @tr("Settings");
+                    icon: @image-url("icons/settings.svg");
+                    current: root.page == Page.settings;
+                    clicked => { root.page = Page.settings; }
+                }
             }
         }
-    }
 
-    // A trip and the forms cover the navigation.
-    trip-page := TripPage {
-        property <float> shown: Trips.open ? 1 : 0;
-        animate shown { duration: Theme.calm; easing: Theme.glide; }
-        x: (1 - self.shown) * root.width;
-        width: 100%;
-        height: 100%;
-        visible: self.shown > 0;
-        top-inset: root.safe-area-insets.top;
-        bottom-inset: root.safe-area-insets.bottom;
+        // A trip and the forms cover the navigation.
+        trip-page := TripPage {
+            property <float> shown: Trips.open ? 1 : 0;
+            animate shown { duration: Theme.calm; easing: Theme.glide; }
+            x: (1 - self.shown) * root.width;
+            width: 100%;
+            height: 100%;
+            visible: self.shown > 0;
+            top-inset: root.safe-area-insets.top;
+            bottom-inset: root.safe-area-insets.bottom;
+        }
+        if Trips.form == Form.trip: TripFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
+        if Trips.form == Form.activity: ActivityFormPage {
+            top-inset: root.safe-area-insets.top;
+            bottom-inset: root.form-inset;
+        }
+        if Trips.form == Form.expense: ExpenseFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
+        if Trips.form == Form.member: MemberFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
+        if Trips.form == Form.payment: PaymentFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
+        TripChoice { width: 100%; height: 100%; top-inset: root.safe-area-insets.top; bottom-inset: root.safe-area-insets.bottom + Theme.margin; }
+        // Over the map, and over the form that asks for a place.
+        SearchPage { width: 100%; height: 100%; top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
+        if Places.form-open: PlaceFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
+        if Accounts.step == AccountStep.email: EmailPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
+        if Accounts.step == AccountStep.code: CodePage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
+        Sheet {
+            width: 100%;
+            height: 100%;
+            top-inset: root.safe-area-insets.top;
+            open: Accounts.step == AccountStep.deleting;
+            bottom-inset: root.safe-area-insets.bottom + Theme.margin;
+            dismissed => { Accounts.step = AccountStep.none; }
+            Title { text: @tr("Delete your account?"); }
+            Label { text: @tr("The server forgets your address, and all your devices are signed out. The trips on this phone stay. This can't be undone."); }
+            Button { text: @tr("Delete the account"); enabled: !Accounts.busy; clicked => { Accounts.delete-account(); } }
+            Button { quiet: true; text: @tr("Keep it"); clicked => { Accounts.step = AccountStep.none; } }
+        }
+        VoiceSheet { width: 100%; height: 100%; top-inset: root.safe-area-insets.top; bottom-inset: root.safe-area-insets.bottom + Theme.margin; }
+        PickerSheet { width: 100%; height: 100%; top-inset: root.safe-area-insets.top; bottom-inset: root.safe-area-insets.bottom + Theme.margin; }
     }
-    property <length> form-inset: max(root.keyboard, root.safe-area-insets.bottom);
-    if Trips.form == Form.trip: TripFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
-    if Trips.form == Form.activity: ActivityFormPage {
-        top-inset: root.safe-area-insets.top;
-        bottom-inset: root.form-inset;
-        places: root.places;
-    }
-    if Trips.form == Form.expense: ExpenseFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
-    if Trips.form == Form.member: MemberFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
-    if Trips.form == Form.payment: PaymentFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
-    if Places.form-open: PlaceFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
-    if Accounts.step == AccountStep.email: EmailPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
-    if Accounts.step == AccountStep.code: CodePage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
-    Sheet {
-        width: 100%;
-        height: 100%;
-        open: Accounts.step == AccountStep.deleting;
-        bottom-inset: root.safe-area-insets.bottom + Theme.margin;
-        dismissed => { Accounts.step = AccountStep.none; }
-        Title { text: @tr("Delete your account?"); }
-        Label { text: @tr("The server forgets your address, and all your devices are signed out. The trips on this phone stay. This can't be undone."); }
-        Button { text: @tr("Delete the account"); enabled: !Accounts.busy; clicked => { Accounts.delete-account(); } }
-        Button { quiet: true; text: @tr("Keep it"); clicked => { Accounts.step = AccountStep.none; } }
-    }
-    PickerSheet { width: 100%; height: 100%; bottom-inset: root.safe-area-insets.bottom + Theme.margin; }
 }

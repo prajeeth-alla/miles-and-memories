@@ -88,14 +88,13 @@ export component Tile inherits Rectangle {
     VerticalLayout {
         padding: 12px;
         spacing: 2px;
-        Caption { text: root.label; font-size: 0.78rem; wrap: no-wrap; overflow: elide; }
+        alignment: space-between;
+        Caption { text: root.label; font-size: 0.78rem; }
         Label {
             text: root.value;
             font-size: 1.12rem;
             font-weight: 700;
             color: root.strong ? Theme.accent : Theme.ink;
-            wrap: no-wrap;
-            overflow: elide;
         }
     }
 }
@@ -188,6 +187,7 @@ export component IconButton inherits Rectangle {
 
 export component ProgressBar inherits Rectangle {
     in property <float> progress;
+    in property <color> fill: Theme.accent;
     in property <string> label;
 
     accessible-role: progress-indicator;
@@ -204,7 +204,7 @@ export component ProgressBar inherits Rectangle {
         x: 0;
         width: parent.width * clamp(root.progress, 0, 1);
         border-radius: 4px;
-        background: Theme.accent;
+        background: root.fill;
         animate width { duration: Theme.calm; easing: Theme.glide; }
     }
 }
@@ -212,6 +212,7 @@ export component ProgressBar inherits Rectangle {
 // Slides up from the bottom of its parent, over a scrim that closes it.
 export component Sheet inherits Rectangle {
     in-out property <bool> open;
+    in property <length> top-inset: 32px;
     in property <length> bottom-inset;
     callback dismissed;
 
@@ -230,15 +231,22 @@ export component Sheet inherits Rectangle {
 
     panel := Rectangle {
         y: root.height - self.height * root.shade;
-        height: content.preferred-height + 24px;
+        height: min(content.preferred-height + 24px, root.height - root.top-inset - 24px);
         background: #ffffffe0;
         border-top-left-radius: 28px;
         border-top-right-radius: 28px;
         backdrop-blur: Theme.frost;
         // Taps on the sheet are not taps on the scrim.
         TouchArea { }
-        content := VerticalLayout {
-            y: 0;
+        // What doesn't fit a small screen or large text scrolls.
+        Flickable {
+            width: 100%;
+            height: 100%;
+            content-width: self.width;
+            content-height: content.preferred-height;
+            content := VerticalLayout {
+            width: parent.width;
+            alignment: start;
             padding: Theme.margin;
             padding-bottom: root.bottom-inset;
             spacing: Theme.gap;
@@ -252,6 +260,28 @@ export component Sheet inherits Rectangle {
                 }
             }
             @children
+            }
         }
+    }
+}
+
+// Keeps what scrolls by from running into the clock at the top and the
+// system's bar at the bottom.
+export component Edges inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: root.top-inset + 10px;
+        background: @linear-gradient(180deg, Theme.paper.with-alpha(0.96) 0%, Theme.paper.with-alpha(0.92) 75%, Theme.paper.with-alpha(0) 100%);
+    }
+    Rectangle {
+        x: 0;
+        y: root.height - self.height;
+        width: 100%;
+        height: root.bottom-inset;
+        background: @linear-gradient(180deg, Theme.paper.with-alpha(0) 0%, Theme.paper.with-alpha(0.94) 70%);
     }
 }

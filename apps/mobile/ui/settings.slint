@@ -1,7 +1,9 @@
 import { AboutSlint } from "std-widgets.slint";
 import { AccountCard } from "account.slint";
+import { VoiceCard } from "guide.slint";
+import { Guiding } from "models.slint";
 import { Theme } from "theme.slint";
-import { Button, Caption, Backdrop, Card, Label, Section, Title } from "components.slint";
+import { Button, Caption, Backdrop, Edges, Card, Label, Section, Title } from "components.slint";
 
 component Reading inherits VerticalLayout {
     in property <string> name;
@@ -22,6 +24,7 @@ export component SettingsPage inherits Rectangle {
     in property <string> storage;
     in property <string> server;
     in property <bool> server-configured;
+    property <bool> diagnostics;
     callback back-up;
     callback restore;
     callback check-server;
@@ -42,6 +45,9 @@ export component SettingsPage inherits Rectangle {
 
             Section { text: @tr("Account"); }
             AccountCard { }
+
+            if Guiding.has-voices: Section { text: @tr("Voice guidance"); }
+            if Guiding.has-voices: VoiceCard { }
 
             Section { text: @tr("Changing phones"); }
             if root.has-backup-files: Card {
@@ -72,8 +78,12 @@ export component SettingsPage inherits Rectangle {
             }
 
             // Phase 0's measurements. They leave the app with Phase 1.
-            Section { text: @tr("Diagnostics"); }
-            Card {
+            Button {
+                quiet: true;
+                text: root.diagnostics ? @tr("Hide the diagnostics") : @tr("Show the diagnostics");
+                clicked => { root.diagnostics = !root.diagnostics; }
+            }
+            if root.diagnostics: Card {
                 VerticalLayout {
                     padding: Theme.margin;
                     spacing: 14px;
@@ -83,12 +93,12 @@ export component SettingsPage inherits Rectangle {
                     Reading { name: @tr("Local database"); value: root.storage; }
                 }
             }
-            Button {
+            if root.diagnostics: Button {
                 text: @tr("Measure a map flight");
                 icon: @image-url("icons/gauge.svg");
                 clicked => { root.measure(); }
             }
-            Card {
+            if root.diagnostics: Card {
                 VerticalLayout {
                     padding: Theme.margin;
                     spacing: 14px;
@@ -102,7 +112,11 @@ export component SettingsPage inherits Rectangle {
                 }
             }
             // Slint's royalty-free licence asks for this.
-            AboutSlint { }
+            HorizontalLayout {
+                alignment: center;
+                AboutSlint { width: 150px; }
+            }
         }
     }
+    Edges { width: 100%; height: 100%; top-inset: root.top-inset; bottom-inset: root.bottom-inset; }
 }

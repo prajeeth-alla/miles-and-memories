@@ -2,10 +2,10 @@
 //! as a picture for the map.
 
 use mm_domain::{Coordinate, PlaceKind};
-use mm_map_core::{Marker, MarkerImage};
+use mm_map_core::{HEADING_IMAGE, Marker, MarkerImage};
 use slint::{ComponentHandle, Model};
 
-use crate::{App, Kinds};
+use crate::{App, Digits, Kinds};
 
 /// Pixels of a picture, for the sharpest screens there are.
 const SIZE: u32 = 136;
@@ -29,9 +29,58 @@ pub(crate) fn found_marker(kind: PlaceKind, at: Coordinate) -> Marker {
     Marker { at, image: format!("{}-found", kind.key()) }
 }
 
+/// How many stops of a day get a number. Two digits fit a marker.
+pub(crate) const MOST_STOPS: usize = 99;
+
+/// The name of the picture of a day's stop.
+pub(crate) fn stop_image(number: usize, done: bool) -> String {
+    format!("stop-{number}{}", if done { "-done" } else { "" })
+}
+
+/// The numbers of so many stops: red, and grey for what is done.
+pub(crate) fn stop_images(ui: &App, stops: usize) -> Vec<MarkerImage> {
+    const RED: [u8; 3] = [0xd8, 0x1f, 0x26];
+    const GREY: [u8; 3] = [0x6b, 0x70, 0x78];
+    let digits: Vec<_> = ui.global::<Digits>().get_all().iter().map(|digit| digit.to_rgba8()).collect();
+    let mut images = Vec::new();
+    for number in 1..=stops.min(MOST_STOPS) {
+        let parts: Vec<_> =
+            number.to_string().bytes().filter_map(|digit| digits.get(usize::from(digit - b'0'))?.as_ref()).collect();
+        let width: u32 = parts.iter().map(|part| part.width()).sum();
+        let glyph = |x: u32, y: u32| -> f32 {
+            let Some(mut x) = x.checked_sub((SIZE - width.min(SIZE)) / 2) else { return 0.0 };
+            for part in &parts {
+                if x < part.width() {
+                    let y = y.checked_sub((SIZE - part.height().min(SIZE)) / 2).filter(|y| *y < part.height());
+                    let pixel = y.and_then(|y| part.as_slice().get((y * part.width() + x) as usize));
+                    return pixel.map_or(0.0, |pixel| f32::from(pixel.a) / 255.0);
+                }
+                x -= part.width();
+            }
+            0.0
+        };
+        for (done, color) in [(false, RED), (true, GREY)] {
+            let pixels = disc(color, [255; 3], color, &glyph);
+            images.push(MarkerImage {
+                name: stop_image(number, done),
+                width: SIZE,
+                height: SIZE,
+                pixels,
+                scale: SCALE,
+            });
+        }
+    }
+    images
+}
+
 pub(crate) fn images(ui: &App) -> Vec<MarkerImage> {
     let looks = ui.global::<Kinds>().get_all();
     let mut images = Vec::new();
+    if let Some(arrow) = ui.global::<Digits>().get_heading().to_rgba8_premultiplied() {
+        let (width, height) = (arrow.width(), arrow.height());
+        let pixels = arrow.as_bytes().to_vec();
+        images.push(MarkerImage { name: HEADING_IMAGE.into(), width, height, pixels, scale: SCALE });
+    }
     for (kind, look) in PlaceKind::ALL.into_iter().zip(looks.iter()) {
         let color = look.color.to_argb_u8();
         let color = [color.red, color.green, color.blue];

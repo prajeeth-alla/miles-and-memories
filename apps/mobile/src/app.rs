@@ -19,12 +19,14 @@ use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, Shar
 use crate::account::AccountState;
 use crate::backup::Purpose;
 use crate::explore::ExploreState;
+use crate::guidance::GuidanceState;
 use crate::location::LocationState;
+use crate::looks::{BASE_STYLE_URL, style_of};
 use crate::places::PlacesState;
+use crate::plan::PlanState;
 use crate::stats::FrameStats;
-use crate::{App, Page, PointerPhase, RegionItem, Strings};
+use crate::{App, Explore, MapType, Page, PointerPhase, RegionItem, Strings};
 
-const STYLE_URL: &str = "https://tiles.openfreemap.org/styles/liberty";
 /// Names the app to OpenFreeMap, as its terms ask of offline downloads.
 pub(crate) const USER_AGENT: &str = concat!("MilesAndMemories/", env!("CARGO_PKG_VERSION"));
 pub(crate) const API_URL: &str = env!("MM_API_URL");
@@ -47,14 +49,16 @@ pub(crate) struct Controller {
     pub(crate) data_directory: std::path::PathBuf,
     pub(crate) account: AccountState,
     pub(crate) location: LocationState,
+    pub(crate) guidance: GuidanceState,
     pub(crate) explore: ExploreState,
     pub(crate) places: PlacesState,
+    pub(crate) plan: PlanState,
     started: Instant,
     map: RefCell<Option<MapEngine>>,
     map_size: Cell<(u32, u32)>,
     foreground: Cell<bool>,
     view: Cell<Option<(BoundingBox, f64)>>,
-    plan: RefCell<Option<RegionPlan>>,
+    download_plan: RefCell<Option<RegionPlan>>,
     regions: RefCell<Vec<SavedRegion>>,
     stats: RefCell<FrameStats>,
     seen_first_frame: Cell<bool>,
@@ -84,14 +88,16 @@ pub fn run(data_directory: &Path, started: Instant) -> Result<(), Failure> {
         data_directory: data_directory.to_owned(),
         account: AccountState::default(),
         location: LocationState::default(),
+        guidance: GuidanceState::default(),
         explore: ExploreState::default(),
         places: PlacesState::default(),
+        plan: PlanState::default(),
         started,
         map: RefCell::default(),
         map_size: Cell::default(),
         foreground: Cell::new(true),
         view: Cell::default(),
-        plan: RefCell::default(),
+        download_plan: RefCell::default(),
         regions: RefCell::default(),
         stats: RefCell::default(),
         seen_first_frame: Cell::default(),
@@ -99,11 +105,14 @@ pub fn run(data_directory: &Path, started: Instant) -> Result<(), Failure> {
         measurement: slint::Timer::default(),
     });
     crate::places::connect(&ui, &controller);
+    crate::looks::connect(&ui, &controller);
+    crate::plan::connect(&ui, &controller);
     controller.refresh_places()?;
     controller.refresh_trips()?;
     connect(&ui, &controller);
     crate::trips::connect(&ui, &controller);
     crate::explore::connect(&ui, &controller);
+    crate::guidance::connect(&ui, &controller);
     CONTROLLER.set(Some(Rc::clone(&controller)));
     controller.use_picked_file();
     crate::account::connect(&ui, &controller);
@@ -179,6 +188,9 @@ fn connect(ui: &App, controller: &Rc<Controller>) {
     ui.on_open_location_settings(on!(controller, c, || c.open_location_settings()));
     ui.on_map_pinch(on!(controller, c, |x, y, dx, dy, scale, degrees| c.with_map(|map| {
         c.stop_following();
+        if degrees != 0.0 {
+            c.leave_compass();
+        }
         map.pinch(Pinch {
             x: x.into(),
             y: y.into(),
@@ -220,7 +232,8 @@ impl Controller {
         }
     }
 
-    fn problem(&self, message: &str) {
+    /// Shows it for a few seconds.
+    pub(crate) fn problem(&self, message: &str) {
         tracing::warn!(message, "problem");
         self.with_ui(|ui| ui.set_problem(message.into()));
         let ui = self.ui.clone();
@@ -253,7 +266,9 @@ impl Controller {
 
     /// Follows the phone's position while the map is on screen, if allowed.
     fn update_location(&self, ask: bool) {
-        if self.on_map() && self.foreground.get() {
+        let seen = self.on_map() && self.foreground.get();
+        self.rest_compass(seen);
+        if seen {
             self.ask_for_location(ask);
         } else {
             self.rest_location();
@@ -295,7 +310,8 @@ impl Controller {
             return Ok(());
         }
         let config = MapConfig {
-            style_url: STYLE_URL.into(),
+            base_style_url: BASE_STYLE_URL.into(),
+            style: style_of(self.ui.upgrade().map_or(MapType::Standard, |ui| ui.global::<Explore>().get_map_type())),
             cache_path: self.data_directory.join("maps.db"),
             limits: DownloadLimits::OPEN_FREE_MAP,
             user_agent: USER_AGENT.into(),
@@ -330,6 +346,7 @@ impl Controller {
                 }
             }
             News::Notice(MapNotice::Frame(_)) => {}
+            News::Notice(MapNotice::Bearing(bearing)) => self.bearing_changed(bearing),
             News::Notice(MapNotice::LongPress(at)) => {
                 self.map_pressed(at);
             }
@@ -366,8 +383,9 @@ impl Controller {
                 self.show_regions();
             }
             News::Notice(MapNotice::RegionTooLarge(_)) => {
-                self.with_ui(|ui| ui.set_problem(ui.global::<Strings>().invoke_stopped_too_large()));
+                self.with_ui(|ui| self.problem(&ui.global::<Strings>().invoke_stopped_too_large()));
             }
+            News::Notice(MapNotice::StyleFailed) => self.map_type_failed(),
             News::Notice(MapNotice::Problem(message)) => self.problem(&message),
         }
     }
@@ -390,12 +408,12 @@ impl Controller {
                 None => strings.invoke_too_large(),
             });
             ui.set_can_download(plan.is_some());
-            self.plan.replace(plan);
+            self.download_plan.replace(plan);
         });
     }
 
     fn download(&self) {
-        if let Some(plan) = self.plan.take() {
+        if let Some(plan) = self.download_plan.take() {
             self.with_ui(|ui| ui.set_can_download(false));
             self.with_map(|map| map.download(plan));
         }
@@ -407,15 +425,6 @@ impl Controller {
             let items: Vec<_> = self.regions.borrow().iter().map(|region| region_item(region, &strings)).collect();
             ui.set_regions(ModelRc::new(VecModel::from(items)));
         });
-    }
-
-    // MARK: Places
-
-    pub(crate) fn show_on_map(&self, at: Coordinate) -> Result<(), Failure> {
-        self.go_to_map()?;
-        self.stop_following();
-        self.with_map(|map| map.fly_to(at, 13.0));
-        Ok(())
     }
 
     // MARK: Diagnostics

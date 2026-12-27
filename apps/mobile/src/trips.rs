@@ -5,17 +5,17 @@ use std::rc::Rc;
 
 use jiff::civil::Date;
 use mm_domain::{
-    Activity, ActivityId, Category, Conflict, Currency, Expense, ExpenseError, ExpenseId, Member, MemberId, Payment,
-    PaymentId, Phase, Role, Trip, TripError, TripId, conflicts, ledger, spent,
+    ActivityId, Category, Currency, Expense, ExpenseError, ExpenseId, Member, MemberId, Payment, PaymentId, Phase,
+    Role, Trip, TripError, TripId, ledger, spent,
 };
 use mm_expense_engine::{Minor, Split, SplitError, settle};
 use mm_offline_storage::{ExpenseChange, StorageError};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use crate::app::{Controller, Failure, now_ms, on, position_text};
+use crate::app::{Controller, Failure, now_ms, on};
 use crate::{
-    ActivityForm, ActivityItem, App, BalanceItem, BudgetItem, DayItem, ExpenseForm, ExpenseItem, Form, MemberItem,
-    PaymentForm, PaymentItem, PersonRow, Problem, SplitKind, Strings, TransferItem, TripForm, TripItem, Trips,
+    App, BalanceItem, BudgetItem, ExpenseForm, ExpenseItem, Form, MemberItem, PaymentForm, PaymentItem, PersonRow,
+    Problem, SplitKind, Strings, TransferItem, TripForm, TripItem, Trips,
 };
 
 const YOUR_NAME: &str = "your-name";
@@ -27,7 +27,7 @@ type UiDate = crate::Date;
 type UiTime = crate::Time;
 
 /// What stopped a form, in the terms of the UI.
-struct Refusal(Problem);
+pub(crate) struct Refusal(Problem);
 
 impl From<Problem> for Refusal {
     fn from(problem: Problem) -> Self {
@@ -81,15 +81,13 @@ pub(crate) fn connect(ui: &App, controller: &Rc<Controller>) {
     trips.on_copy_trip(on!(controller, c, || c.report(c.edit_trip(true))));
     trips.on_archive_trip(on!(controller, c, |archived| c.report(c.archive_trip(archived))));
     trips.on_delete_trip(on!(controller, c, || c.report(c.delete_trip())));
-    trips.on_save_trip(on!(controller, c, || c.submit(Controller::save_trip)));
+    trips.on_save_trip(on!(controller, c, || {
+        c.submit(Controller::save_trip);
+        if c.no_form() {
+            c.trip_was_made();
+        }
+    }));
     trips.on_start_moved(on!(controller, c, |before| c.move_end(&before)));
-
-    trips.on_new_activity(on!(controller, c, |day| c.new_activity(day)));
-    trips.on_edit_activity(on!(controller, c, |id| c.report(c.edit_activity(&id))));
-    trips.on_save_activity(on!(controller, c, || c.submit(Controller::save_activity)));
-    trips.on_delete_activity(on!(controller, c, |id| c.report(c.delete_activity(&id))));
-    trips.on_move_activity(on!(controller, c, |id, by| c.report(c.move_activity(&id, by))));
-    trips.on_show_activity(on!(controller, c, |id| c.report(c.show_activity(&id))));
 
     trips.on_new_expense(on!(controller, c, || c.report(c.new_expense())));
     trips.on_edit_expense(on!(controller, c, |id| c.report(c.edit_expense(&id))));
@@ -109,7 +107,7 @@ pub(crate) fn connect(ui: &App, controller: &Rc<Controller>) {
 
 impl Controller {
     /// Saves a form: closes it, or says in it why not.
-    fn submit(&self, save: impl FnOnce(&Self, &Trips<'_>) -> Result<(), Refusal>) {
+    pub(crate) fn submit(&self, save: impl FnOnce(&Self, &Trips<'_>) -> Result<(), Refusal>) {
         self.with_ui(|ui| {
             let trips = ui.global::<Trips>();
             match save(self, &trips) {
@@ -122,7 +120,7 @@ impl Controller {
         });
     }
 
-    fn open_form(&self, form: Form, fill: impl FnOnce(&Trips<'_>)) {
+    pub(crate) fn open_form(&self, form: Form, fill: impl FnOnce(&Trips<'_>)) {
         self.with_ui(|ui| {
             let trips = ui.global::<Trips>();
             fill(&trips);
@@ -131,30 +129,33 @@ impl Controller {
         });
     }
 
-    fn current_trip(&self) -> Result<Option<Trip>, StorageError> {
+    pub(crate) fn current_trip(&self) -> Result<Option<Trip>, StorageError> {
         let Some(id) = self.trip.get() else { return Ok(None) };
         Ok(self.storage.trips()?.into_iter().find(|trip| trip.id == id))
     }
 
     /// The open trip, for a form that can only be there while one is open.
-    fn trip_of_form(&self) -> Result<Trip, Refusal> {
+    pub(crate) fn trip_of_form(&self) -> Result<Trip, Refusal> {
         self.current_trip()?.ok_or(Refusal(Problem::Failed))
     }
 
     // MARK: Trips
 
-    fn open_trip(&self, id: &str) -> Result<(), Failure> {
+    pub(crate) fn open_trip(&self, id: &str) -> Result<(), Failure> {
         self.trip.set(Some(id.parse()?));
+        let day = self.first_day();
+        self.with_ui(|ui| ui.global::<Trips>().set_day(day));
         self.refresh_trips()
     }
 
-    fn close_trip(&self) {
+    pub(crate) fn close_trip(&self) {
         self.trip.set(None);
         self.with_ui(|ui| ui.global::<Trips>().set_open(false));
     }
 
-    fn new_trip(&self) -> Result<(), Failure> {
+    pub(crate) fn new_trip(&self) -> Result<(), Failure> {
         let today = today();
+        self.plan.waiting.take();
         let form = TripForm {
             start: ui_date(today),
             end: ui_date(today),
@@ -166,7 +167,12 @@ impl Controller {
         Ok(())
     }
 
+    fn no_form(&self) -> bool {
+        self.ui.upgrade().is_some_and(|ui| ui.global::<Trips>().get_form() == Form::None)
+    }
+
     fn edit_trip(&self, copy: bool) -> Result<(), Failure> {
+        self.plan.waiting.take();
         let Some(trip) = self.current_trip()? else { return Ok(()) };
         let id = SharedString::from(trip.id.to_string());
         self.with_ui(|ui| {
@@ -231,11 +237,13 @@ impl Controller {
                 for activity in &mut plan {
                     activity.id = ActivityId::generate();
                     activity.trip = trip.id;
-                    activity.day = activity.day.checked_add(days).map_err(|_| Problem::Dates)?;
+                    activity.day =
+                        activity.day.map(|day| day.checked_add(days)).transpose().map_err(|_| Problem::Dates)?;
+                    activity.done = false;
                 }
             }
         }
-        if plan.iter().any(|activity| !(trip.start..=trip.end).contains(&activity.day)) {
+        if plan.iter().filter_map(|activity| activity.day).any(|day| !(trip.start..=trip.end).contains(&day)) {
             return Err(Problem::PlansOutside.into());
         }
 
@@ -256,6 +264,9 @@ impl Controller {
             self.storage.create_trip(&trip, &members, &plan)?;
         }
         self.storage.set_setting(CURRENCY, currency.code())?;
+        if !editing {
+            trips.set_day(-1);
+        }
         self.trip.set(Some(trip.id));
         Ok(())
     }
@@ -273,108 +284,6 @@ impl Controller {
         }
         self.close_trip();
         self.refresh_trips()
-    }
-
-    // MARK: Plan
-
-    fn new_activity(&self, day: UiDate) {
-        let form = ActivityForm { day, start: ui_time(9, 0), end: ui_time(10, 0), ..ActivityForm::default() };
-        self.open_form(Form::Activity, |trips| trips.set_activity_form(form));
-    }
-
-    fn activity(&self, id: &str) -> Result<Option<Activity>, Failure> {
-        let (Some(trip), id) = (self.trip.get(), id.parse::<ActivityId>()?) else { return Ok(None) };
-        Ok(self.storage.activities(trip)?.into_iter().find(|activity| activity.id == id))
-    }
-
-    fn edit_activity(&self, id: &str) -> Result<(), Failure> {
-        let (Some(trip), Some(activity)) = (self.current_trip()?, self.activity(id)?) else { return Ok(()) };
-        let time = |time: Option<jiff::civil::Time>, or| time.map_or(or, |t| ui_time(t.hour(), t.minute()));
-        let form = ActivityForm {
-            id: id.into(),
-            title: activity.title.into(),
-            notes: activity.notes.into(),
-            day: ui_date(activity.day),
-            starts: activity.start.is_some(),
-            start: time(activity.start, ui_time(9, 0)),
-            ends: activity.end.is_some(),
-            end: time(activity.end, ui_time(10, 0)),
-            travel: activity.travel_minutes.map(|minutes| minutes.to_string()).unwrap_or_default().into(),
-            cost: activity.estimated_cost.map(|cost| trip.currency.plain(cost)).unwrap_or_default().into(),
-            place: activity.place.map(position_text).unwrap_or_default().into(),
-        };
-        self.open_form(Form::Activity, |trips| trips.set_activity_form(form));
-        Ok(())
-    }
-
-    fn save_activity(&self, trips: &Trips<'_>) -> Result<(), Refusal> {
-        let form = trips.get_activity_form();
-        let trip = self.trip_of_form()?;
-        let all = self.storage.activities(trip.id)?;
-        let old = all.iter().find(|activity| activity.id.to_string() == form.id.as_str());
-        let day = date(&form.day).ok_or(Problem::OutsideTrip)?;
-        let time = |set: bool, time: &UiTime| {
-            if !set {
-                return Ok(None);
-            }
-            jiff::civil::Time::new(time.hour as i8, time.minute as i8, 0, 0).map(Some).map_err(|_| Problem::Times)
-        };
-        let travel = form.travel.trim();
-        let place = if form.place.is_empty() {
-            None
-        } else {
-            let known = old.and_then(|old| old.place).filter(|at| position_text(*at) == form.place.as_str());
-            let saved = || self.storage.places().map(|places| places.into_iter().map(|place| place.position));
-            match known {
-                Some(at) => Some(at),
-                None => saved()?.find(|at| position_text(*at) == form.place.as_str()),
-            }
-        };
-        let activity = Activity {
-            id: old.map_or_else(ActivityId::generate, |old| old.id),
-            trip: trip.id,
-            day,
-            // At the end of its day, unless it is there already.
-            position: match old {
-                Some(old) if old.day == day => old.position,
-                _ => all.iter().filter(|a| a.day == day).map(|a| a.position + 1).max().unwrap_or(0),
-            },
-            title: form.title.trim().into(),
-            notes: form.notes.trim().into(),
-            start: time(form.starts, &form.start)?,
-            end: time(form.ends, &form.end)?,
-            travel_minutes: if travel.is_empty() { None } else { Some(travel.parse().map_err(|_| Problem::Amount)?) },
-            place,
-            estimated_cost: optional_amount(trip.currency, &form.cost)?,
-        };
-        activity.validate(&trip)?;
-        Ok(self.storage.save_activity(&activity, &trip)?)
-    }
-
-    fn delete_activity(&self, id: &str) -> Result<(), Failure> {
-        self.storage.delete_activity(id.parse()?)?;
-        self.with_ui(|ui| ui.global::<Trips>().set_form(Form::None));
-        self.refresh_trips()
-    }
-
-    fn move_activity(&self, id: &str, by: i32) -> Result<(), Failure> {
-        let Some(moving) = self.activity(id)? else { return Ok(()) };
-        let all = self.storage.activities(moving.trip)?;
-        let mut day: Vec<_> = all.iter().filter(|a| a.day == moving.day).map(|a| a.id).collect();
-        if let Some(from) = day.iter().position(|id| *id == moving.id) {
-            let to = from.saturating_add_signed(by as isize).min(day.len() - 1);
-            day.swap(from, to);
-            self.storage.reorder_activities(&day)?;
-        }
-        self.refresh_trips()
-    }
-
-    fn show_activity(&self, id: &str) -> Result<(), Failure> {
-        if let Some(place) = self.activity(id)?.and_then(|activity| activity.place) {
-            self.close_trip();
-            self.show_on_map(place)?;
-        }
-        Ok(())
     }
 
     // MARK: Expenses
@@ -571,7 +480,7 @@ impl Controller {
             }
             None => trips.set_open(false),
         }
-        Ok(())
+        self.refresh_map_day()
     }
 
     fn show_trip(&self, trip: &Trip, trips: &Trips<'_>, strings: &Strings<'_>) -> Result<(), Failure> {
@@ -581,17 +490,7 @@ impl Controller {
         let payments = self.storage.payments(trip.id)?;
         let name = |id: MemberId| members.iter().find(|m| m.id == id).map(|m| m.name.as_str()).unwrap_or_default();
 
-        trips.set_days(model((1..).zip(trip.dates()).map(|(number, day)| {
-            let plan: Vec<_> = activities.iter().filter(|activity| activity.day == day).cloned().collect();
-            DayItem {
-                title: strings.invoke_day_title(number, weekday(day), short_date(day, strings)),
-                day: ui_date(day),
-                activities: model(activity_items(&plan, trip.currency, strings)),
-            }
-        })));
-        let planned: Minor = activities.iter().filter_map(|activity| activity.estimated_cost).sum();
-        let planned = (planned > 0).then(|| strings.invoke_planned(money(trip.currency, planned)));
-        trips.set_planned(planned.unwrap_or_default());
+        self.show_plan(trip, &activities, trips, strings)?;
 
         trips.set_expenses(model(expenses.iter().map(|expense| expense_item(expense, &name, strings))));
         trips.set_budget(model(budget_items(trip, &expenses, strings)));
@@ -722,7 +621,7 @@ fn expense_from(
     Ok(expense)
 }
 
-fn trip_item(trip: &Trip, today: Date, strings: &Strings<'_>) -> TripItem {
+pub(crate) fn trip_item(trip: &Trip, today: Date, strings: &Strings<'_>) -> TripItem {
     let phase = trip.phase(today);
     let days = |from: Date, to: Date| (from.duration_until(to).as_hours() / 24) as i32;
     TripItem {
@@ -743,42 +642,6 @@ fn trip_item(trip: &Trip, today: Date, strings: &Strings<'_>) -> TripItem {
         archived: trip.archived,
         past: phase == Phase::Past,
     }
-}
-
-fn activity_items(plan: &[Activity], currency: Currency, strings: &Strings<'_>) -> Vec<ActivityItem> {
-    let title = |id: ActivityId| plan.iter().find(|a| a.id == id).map(|a| a.title.as_str()).unwrap_or_default().into();
-    let warnings: BTreeMap<_, _> = conflicts(plan)
-        .into_iter()
-        .map(|conflict| match conflict {
-            Conflict::Overlap(first, second) => (second, strings.invoke_overlaps(title(first))),
-            Conflict::TooFar { from, to, minutes_short } => {
-                (to, strings.invoke_too_far(title(from), i32::try_from(minutes_short).unwrap_or(i32::MAX)))
-            }
-        })
-        .collect();
-    let time = |time: jiff::civil::Time| strings.invoke_time(time.hour().into(), time.minute().into());
-    let item = |(index, activity): (usize, &Activity)| {
-        let details = [
-            activity.travel_minutes.map(|minutes| strings.invoke_travel(i32::try_from(minutes).unwrap_or(i32::MAX))),
-            activity.estimated_cost.map(|cost| strings.invoke_estimated(money(currency, cost))),
-        ];
-        ActivityItem {
-            id: activity.id.to_string().into(),
-            title: activity.title.as_str().into(),
-            time: match (activity.start, activity.end) {
-                (Some(start), Some(end)) => strings.invoke_range(time(start), time(end)),
-                (Some(start), None) => time(start),
-                _ => SharedString::default(),
-            },
-            detail: details.into_iter().flatten().map(String::from).collect::<Vec<_>>().join(" · ").into(),
-            notes: activity.notes.as_str().into(),
-            warning: warnings.get(&activity.id).cloned().unwrap_or_default(),
-            on_map: activity.place.is_some(),
-            first: index == 0,
-            last: index + 1 == plan.len(),
-        }
-    };
-    plan.iter().enumerate().map(item).collect()
 }
 
 fn expense_item<'a>(expense: &Expense, name: &impl Fn(MemberId) -> &'a str, strings: &Strings<'_>) -> ExpenseItem {
@@ -821,15 +684,16 @@ fn budget_items(trip: &Trip, expenses: &[Expense], strings: &Strings<'_>) -> Vec
     items
 }
 
-fn model<T: Clone + 'static>(items: impl IntoIterator<Item = T>) -> ModelRc<T> {
+pub(crate) fn model<T: Clone + 'static>(items: impl IntoIterator<Item = T>) -> ModelRc<T> {
     ModelRc::new(items.into_iter().collect::<VecModel<T>>())
 }
 
-fn money(currency: Currency, amount: Minor) -> SharedString {
-    slint::format!("{currency} {}", currency.plain(amount))
+/// The currency and its number stay on one line.
+pub(crate) fn money(currency: Currency, amount: Minor) -> SharedString {
+    slint::format!("{currency}\u{a0}{}", currency.grouped(amount))
 }
 
-fn optional_amount(currency: Currency, text: &str) -> Result<Option<Minor>, Refusal> {
+pub(crate) fn optional_amount(currency: Currency, text: &str) -> Result<Option<Minor>, Refusal> {
     if text.trim().is_empty() {
         return Ok(None);
     }
@@ -855,16 +719,16 @@ fn percent_text(points: u32) -> String {
     }
 }
 
-fn today() -> Date {
+pub(crate) fn today() -> Date {
     jiff::Zoned::now().date()
 }
 
 /// From Monday, as the UI's list of weekdays.
-fn weekday(day: Date) -> i32 {
+pub(crate) fn weekday(day: Date) -> i32 {
     day.weekday().to_monday_zero_offset().into()
 }
 
-fn short_date(day: Date, strings: &Strings<'_>) -> SharedString {
+pub(crate) fn short_date(day: Date, strings: &Strings<'_>) -> SharedString {
     strings.invoke_short_date(day.day().into(), day.month().into())
 }
 
@@ -872,15 +736,15 @@ fn long_date(day: Date, strings: &Strings<'_>) -> SharedString {
     strings.invoke_date(day.day().into(), day.month().into(), day.year().into())
 }
 
-fn ui_date(day: Date) -> UiDate {
+pub(crate) fn ui_date(day: Date) -> UiDate {
     UiDate { year: day.year().into(), month: day.month().into(), day: day.day().into() }
 }
 
-fn date(day: &UiDate) -> Option<Date> {
+pub(crate) fn date(day: &UiDate) -> Option<Date> {
     Date::new(day.year.try_into().ok()?, day.month.try_into().ok()?, day.day.try_into().ok()?).ok()
 }
 
-fn ui_time(hour: i8, minute: i8) -> UiTime {
+pub(crate) fn ui_time(hour: i8, minute: i8) -> UiTime {
     UiTime { hour: hour.into(), minute: minute.into(), second: 0 }
 }
 

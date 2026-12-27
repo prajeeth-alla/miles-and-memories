@@ -10,7 +10,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use crate::app::{Controller, Failure, now_ms, on, position_text};
 use crate::explore::{Spot, distance_text, matches, place_detail};
 use crate::markers::{images, kind_at, kind_index, marker};
-use crate::{App, Grouping, KindCount, PlaceForm, PlaceGroup, PlaceItem, Places, Problem, Strings};
+use crate::{App, Explore, Grouping, KindCount, PlaceForm, PlaceGroup, PlaceItem, Places, Problem, Strings};
 
 const GROUPING: &str = "places-grouping";
 
@@ -47,18 +47,22 @@ impl Controller {
         let places = self.storage.places()?;
         self.with_ui(|ui| {
             ui.set_storage(ui.global::<Strings>().invoke_place_count(places.len() as i32));
-            let items: Vec<_> = places.iter().map(|place| self.place_item(place, &ui.global::<Strings>())).collect();
-            ui.set_places(ModelRc::new(VecModel::from(items)));
         });
-        self.with_map(|map| map.show_places(places.iter().map(|place| marker(place.kind, place.position)).collect()));
+        self.mark_places(&places);
         self.list_places()
     }
 
     pub(crate) fn dress_map(&self) -> Result<(), Failure> {
         let places = self.storage.places()?;
         self.with_ui(|ui| self.with_map(|map| map.set_marker_images(images(ui))));
-        self.with_map(|map| map.show_places(places.iter().map(|place| marker(place.kind, place.position)).collect()));
+        self.mark_places(&places);
         Ok(())
+    }
+
+    fn mark_places(&self, places: &[SavedPlace]) {
+        let shown = self.ui.upgrade().is_some_and(|ui| ui.global::<Explore>().get_shows_saved());
+        let markers = places.iter().filter(|_| shown).map(|place| marker(place.kind, place.position)).collect();
+        self.with_map(|map| map.show_places(markers));
     }
 
     fn place_item(&self, place: &SavedPlace, strings: &Strings<'_>) -> PlaceItem {

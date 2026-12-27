@@ -12,9 +12,16 @@ What exists, phase by phase. A line is here only if it works in the app, not if 
 | 2 | Search: saved places on the phone, and the world with Photon. Filters by kind, by the map or 5 km around, nearest first; 13 kinds of places around, and again where the map was moved | Android emulator |
 | 2 | Saved places with an icon for each of 16 kinds, also on the map; own lists, favourites, sorted by kind, list, distance or age, with a filter and a search | Android emulator |
 | 2 | A card for a place that was found, tapped or pressed on the map: distance, save, directions | Android emulator |
-| 2 | Between two places: the straight line, and by road the way, its length and an estimated time by car, bicycle or on foot | Android emulator |
+| 2 | Between two places: the straight line, and by road the way, its length and an estimated time by car, motorbike (as by car), bicycle or on foot | Android emulator |
 | 3 | Trips: create, edit, copy, archive, delete | Emulator |
-| 3 | Plan: activities by day, times, order, way, cost, saved place; warnings about overlaps and short ways | Emulator |
+| 2 | Five map types: standard, satellite, terrain, light and dark ([why these](adr/0009-map-types.md)); saved places on the map or not | Android emulator |
+| 2 | Guidance: start, turns, another way after a wrong turn, arrival; the phone's voices, one to choose, mute ([how](adr/0010-guidance.md)) | Android emulator, with simulated positions |
+| 2 | A compass that shows north and turns the map with the phone | Android emulator |
+| 2 | Search by voice, and places looked for lately | Android emulator, with a stand-in for the voice input |
+| 3 | Plan: a strip of days, an overview, and ideas without a day. Stops with a kind, times, cost, notes and a place that is searched for, ticked off when done; warnings about overlaps and short ways | Android emulator |
+| 3 | The way from stop to stop by car, motorbike, bicycle or on foot, asked for with a button and kept on the phone; a day on the map with numbered stops | Android emulator |
+| 3 | Suggestions that change nothing by themselves: sort by time, a shorter order, and taking it back | Android emulator |
+| 3 | A place on the map goes to a trip | Android emulator |
 | 3 | Budget of a trip against what was spent, by category | Emulator |
 | 5 | Expenses: equal, by amount, percent or parts; several payers; tax and tip; edit and delete with history | Emulator |
 | 5 | Balances in each currency, the fewest payments that settle them, and payments, also partial ones | Emulator |

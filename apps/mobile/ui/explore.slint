@@ -2,7 +2,7 @@
 // between two.
 import { Motion, Theme } from "theme.slint";
 import { Button, Caption, Glass, IconButton, Label, Tile } from "components.slint";
-import { Explore, ExploreTrouble, Panel, Scope, SearchFor, SpotItem, TravelMode } from "models.slint";
+import { Explore, Guiding, ExploreTrouble, Panel, Scope, SearchFor, SpotItem, TravelMode } from "models.slint";
 import { Kinds, KindBadge } from "kinds.slint";
 import { Strings } from "strings.slint";
 
@@ -39,12 +39,19 @@ component Spot inherits Rectangle {
                 background: #2563eb1f;
                 Image { source: @image-url("icons/locate.svg"); width: 22px; colorize: #2563eb; }
             }
-            if !root.item.here: KindBadge { size: 40px; kind: root.item.kind; strong: root.item.saved; }
+            if root.item.recent: Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 12px;
+                background: Theme.tile;
+                Image { source: @image-url("icons/clock.svg"); width: 22px; colorize: Theme.ink-soft; }
+            }
+            if !root.item.here && !root.item.recent: KindBadge { size: 40px; kind: root.item.kind; strong: root.item.saved; }
         }
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 1;
-            Label { text: root.item.title; font-weight: 600; wrap: no-wrap; overflow: elide; }
+            Label { text: root.item.title; font-weight: 600; }
             if root.item.detail != "": Caption { text: root.item.detail; wrap: no-wrap; overflow: elide; }
         }
         if root.item.distance != "": Caption { text: root.item.distance; vertical-alignment: center; wrap: no-wrap; }
@@ -52,7 +59,7 @@ component Spot inherits Rectangle {
     touch := TouchArea { clicked => { root.clicked(); } }
 }
 
-component Pill inherits Rectangle {
+export component Pill inherits Rectangle {
     in property <string> text;
     in property <image> icon;
     in property <bool> chosen;
@@ -105,6 +112,8 @@ component Pill inherits Rectangle {
 export component SearchBar inherits Rectangle {
     in property <length> top-inset;
     in property <bool> active;
+    // How far down the page nothing covers the map.
+    in property <length> free;
     height: root.top-inset + 170px;
     property <float> shown: root.active ? 1 : 0;
     animate shown { duration: Theme.smooth; easing: Theme.glide; }
@@ -130,6 +139,12 @@ export component SearchBar inherits Rectangle {
                 color: Theme.ink-soft;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
+            }
+            if Explore.can-listen: IconButton {
+                y: 3px;
+                icon: @image-url("icons/microphone.svg");
+                label: @tr("Say where to go");
+                clicked => { Explore.open-search(SearchFor.place); Explore.listen(); }
             }
             IconButton {
                 y: 3px;
@@ -165,7 +180,7 @@ export component SearchBar inherits Rectangle {
             }
         }
     }
-    if Explore.moved && Explore.panel == Panel.finds && root.active: Pill {
+    if Explore.moved && Explore.panel == Panel.finds && root.active && root.free > root.top-inset + 170px: Pill {
         x: (root.width - self.width) / 2;
         y: root.top-inset + 126px;
         width: self.min-width;
@@ -217,7 +232,7 @@ export component SearchPage inherits Rectangle {
                 if input.text == "": Caption {
                     x: 0;
                     text: Explore.search-for == SearchFor.start ? @tr("Choose where to start")
-                        : Explore.search-for == SearchFor.end ? @tr("Choose where to go") : @tr("Place or address");
+                        : Explore.search-for == SearchFor.end ? @tr("Choose where to go") : Explore.search-for == SearchFor.stop ? @tr("Place for your plan") : @tr("Place or address");
                     font-size: 1rem;
                     vertical-alignment: center;
                 }
@@ -238,6 +253,12 @@ export component SearchPage inherits Rectangle {
                         if (self.wanted) { self.focus(); } else { self.clear-focus(); }
                     }
                 }
+            }
+            if input.text == "" && Explore.can-listen: IconButton {
+                y: 3px;
+                icon: @image-url("icons/microphone.svg");
+                label: @tr("Say it");
+                clicked => { Explore.listen(); }
             }
             if input.text != "": IconButton {
                 y: 3px;
@@ -326,10 +347,25 @@ export component SearchPage inherits Rectangle {
             alignment: start;
             padding: 10px;
             spacing: 2px;
+            if Explore.can-find-location && !Explore.knows-location && (Explore.search-for == SearchFor.start || Explore.search-for == SearchFor.end)
+                && Explore.query == "" && Explore.filter < 0: Spot {
+                item: { title: Strings.your-location(), detail: @tr("Find out where I am"), here: true };
+                clicked => { Explore.use-location(); }
+            }
             for item[index] in Explore.results: Spot {
                 item: item;
                 order: index;
                 clicked => { Explore.choose(index); }
+            }
+            if Explore.query == "" && Explore.has-recent: HorizontalLayout {
+                padding: 10px;
+                alignment: start;
+                Pill {
+                    text: @tr("Forget recent places");
+                    icon: @image-url("icons/trash.svg");
+                    tint: Theme.ink-soft;
+                    clicked => { Explore.forget-recent(); }
+                }
             }
             if Explore.query != "" || Explore.filter >= 0: VerticalLayout {
                 padding: 10px;
@@ -352,7 +388,7 @@ export component SearchPage inherits Rectangle {
 }
 
 // Slides up from the bottom, and leaves the map to be used.
-component Drawer inherits Glass {
+export component Drawer inherits Glass {
     in property <length> page-width;
     in property <length> page-height;
     in property <bool> open;
@@ -405,12 +441,22 @@ export component PlaceDrawer inherits Drawer {
         }
         HorizontalLayout {
             spacing: 10px;
+            if Explore.can-find-location: Button {
+                horizontal-stretch: 1;
+                text: @tr("Start");
+                icon: @image-url("icons/start.svg");
+                clicked => { Guiding.start-there(); }
+            }
             Button {
                 horizontal-stretch: 1;
+                quiet: Explore.can-find-location;
                 text: @tr("Directions");
                 icon: @image-url("icons/route.svg");
                 clicked => { Explore.directions(); }
             }
+        }
+        HorizontalLayout {
+            spacing: 10px;
             Button {
                 horizontal-stretch: 1;
                 quiet: true;
@@ -418,32 +464,124 @@ export component PlaceDrawer inherits Drawer {
                 icon: Explore.place.saved ? @image-url("icons/edit.svg") : @image-url("icons/bookmark.svg");
                 clicked => { Explore.keep(); }
             }
+            Button {
+                horizontal-stretch: 1;
+                quiet: true;
+                text: @tr("Add to trip");
+                icon: @image-url("icons/trips.svg");
+                clicked => { Explore.add-to-trip(); }
+            }
         }
     }
 }
 
+enum Level { low, half, tall }
+
+// What was found around. It is swiped, or its bar tapped, to be as tall as
+// one wants: only its bar, half the page, or all but the search.
 export component FindsDrawer inherits Drawer {
-    in property <length> most;
+    in property <length> top-inset;
+    property <Level> level: Level.half;
+    property <length> low: bar.preferred-height;
+    // Leaves the search, the kinds and the map's credit to be seen.
+    property <length> tall: max(root.low, min(root.low + list.preferred-height,
+        root.page-height - root.bottom-inset - root.top-inset - 170px));
+    property <length> half: min(root.tall, root.page-height * 0.45);
+
+    property <bool> dragging;
+    property <length> dragged;
+    property <length> stands: root.dragging ? root.dragged
+        : root.level == Level.low ? root.low : root.level == Level.half ? root.half : root.tall;
+    animate stands { duration: root.dragging ? 0ms : Theme.smooth; easing: Theme.glide; }
+
     open: Explore.panel == Panel.finds;
-    content-height: min(root.most, content.preferred-height);
-    Flickable {
+    content-height: root.stands;
+    clip: true;
+
+    // Another kind starts in the middle, and what was scrolled starts over.
+    property <int> kind: Explore.around-kind;
+    changed kind => {
+        if (self.kind >= 0) {
+            root.level = Level.half;
+            scroll.content-y = 0;
+        }
+    }
+
+    function settle(from: length) {
+        let up = root.dragged - from;
+        if (up > 24px) {
+            root.level = root.dragged <= root.half ? Level.half : Level.tall;
+        } else if (up < -24px) {
+            root.level = root.dragged >= root.half && root.half < root.tall ? Level.half : Level.low;
+        }
+        root.dragging = false;
+        if (root.level != Level.tall) { scroll.content-y = 0; }
+    }
+
+    swipe := SwipeGestureHandler {
+        // Where the finger took hold.
+        property <length> from;
         width: 100%;
         height: 100%;
-        content-width: self.width;
-        content-height: content.preferred-height;
-        content := VerticalLayout {
-            width: parent.width;
-            alignment: start;
-            padding: 10px;
+        handle-swipe-up: root.stands < root.tall - 1px;
+        // A list that was scrolled goes back to its start first, except when
+        // the bar is what is held.
+        handle-swipe-down: root.level != Level.low
+            && (scroll.content-y >= 0 || self.pressed-position.y < bar.height);
+        moved => {
+            if (!root.dragging) {
+                self.from = root.stands;
+                root.dragged = root.stands;
+                root.dragging = true;
+            }
+            // The drawer moves under the finger, so the page is what counts.
+            root.dragged = clamp(
+                root.page-height - root.bottom-inset - 12px
+                    - (self.absolute-position.y + self.current-position.y - self.pressed-position.y),
+                root.low, root.tall);
+        }
+        swiped => { root.settle(self.from); }
+        cancelled => { root.settle(self.from); }
+
+        bar := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: self.preferred-height;
+            padding-top: 8px;
+            padding-bottom: 6px;
             HorizontalLayout {
-                padding-left: 10px;
-                Label {
-                    text: Explore.busy ? @tr("Searching…")
-                        : Explore.around-kind < 0 ? @tr("In this area")
-                        : Kinds.all[Explore.around-kind].many + " · " + Explore.finds.length;
-                    font-weight: 700;
-                    vertical-alignment: center;
+                alignment: center;
+                Rectangle { width: 40px; height: 4px; border-radius: 2px; background: #1b1c1f40; }
+            }
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 10px;
+                Rectangle {
                     horizontal-stretch: 1;
+                    accessible-role: button;
+                    accessible-label: root.level == Level.low ? @tr("Show the list") : @tr("Minimise the list");
+                    accessible-value: words.text;
+                    accessible-action-default => { toggle.clicked(); }
+                    toggle := TouchArea {
+                        y: -12px;
+                        height: parent.height + 18px;
+                        clicked => {
+                            root.level = root.level == Level.low ? Level.half : Level.low;
+                            scroll.content-y = 0;
+                        }
+                    }
+                    words := Label {
+                        width: 100%;
+                        height: 100%;
+                        text: Explore.busy ? @tr("Searching…")
+                            : Explore.around-kind < 0 ? @tr("In this area")
+                            : Kinds.all[Explore.around-kind].many + " · " + Explore.finds.length;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        wrap: no-wrap;
+                        overflow: elide;
+                    }
                 }
                 IconButton {
                     icon: @image-url("icons/close.svg");
@@ -451,15 +589,35 @@ export component FindsDrawer inherits Drawer {
                     clicked => { Explore.close(); }
                 }
             }
-            if Explore.trouble != ExploreTrouble.none: Label {
-                text: "  " + Strings.explore-trouble(Explore.trouble);
-                color: Theme.accent;
-                font-weight: 600;
-            }
-            for item[index] in Explore.finds: Spot {
-                item: item;
-                order: index;
-                clicked => { Explore.choose-find(index); }
+        }
+        scroll := Flickable {
+            x: 0;
+            y: bar.height;
+            width: 100%;
+            height: max(0px, root.height - self.y);
+            // Below its full height a swipe makes the drawer taller instead.
+            interactive: root.level == Level.tall;
+            content-width: self.width;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                width: parent.width;
+                alignment: start;
+                padding: 10px;
+                padding-top: 0;
+                if Explore.trouble != ExploreTrouble.none: HorizontalLayout {
+                    padding: 10px;
+                    padding-top: 0;
+                    Label {
+                        text: Strings.explore-trouble(Explore.trouble);
+                        color: Theme.accent;
+                        font-weight: 600;
+                    }
+                }
+                for item[index] in Explore.finds: Spot {
+                    item: item;
+                    order: index;
+                    clicked => { Explore.choose-find(index); }
+                }
             }
         }
     }
@@ -522,41 +680,81 @@ export component RouteEnds inherits Glass {
     }
 }
 
+component ModeButton inherits Rectangle {
+    in property <TravelMode> mode;
+    in property <string> text;
+    in property <string> label: root.text;
+    in property <image> icon;
+    property <bool> chosen: Explore.mode == root.mode;
+    horizontal-stretch: 1;
+    // The same width for all, whatever the word.
+    preferred-width: 0px;
+    min-height: content.preferred-height;
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: root.chosen ? Theme.accent : Theme.line;
+    background: root.chosen ? Theme.accent : Theme.surface;
+    animate background { duration: Theme.quick; }
+    accessible-role: radio-button;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.chosen;
+    accessible-action-default => { Explore.set-mode(root.mode); }
+    content := VerticalLayout {
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 2px;
+        Image { source: root.icon; height: 22px; image-fit: contain; colorize: root.chosen ? white : Theme.ink; }
+        Text {
+            text: root.text;
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: root.chosen ? white : Theme.ink;
+            horizontal-alignment: center;
+        }
+    }
+    TouchArea { clicked => { Explore.set-mode(root.mode); } }
+}
+
 export component RouteDrawer inherits Drawer {
     open: Explore.panel == Panel.route;
     content-height: content.preferred-height;
+    property <length> tall: root.content-height + root.bottom-inset;
+    init => { Explore.route-height = root.tall; }
+    changed tall => { Explore.route-height = root.tall; }
     content := VerticalLayout {
         padding: 16px;
         spacing: 12px;
         HorizontalLayout {
             spacing: 8px;
-            Pill {
-                horizontal-stretch: 1;
-                text: @tr("Drive");
-                icon: @image-url("icons/car.svg");
-                chosen: Explore.mode == TravelMode.drive;
-                clicked => { Explore.set-mode(TravelMode.drive); }
-            }
-            Pill {
-                horizontal-stretch: 1;
-                text: @tr("Cycle");
-                icon: @image-url("icons/cycle.svg");
-                chosen: Explore.mode == TravelMode.cycle;
-                clicked => { Explore.set-mode(TravelMode.cycle); }
-            }
-            Pill {
-                horizontal-stretch: 1;
-                text: @tr("Walk");
-                icon: @image-url("icons/walk.svg");
-                chosen: Explore.mode == TravelMode.walk;
-                clicked => { Explore.set-mode(TravelMode.walk); }
-            }
+            ModeButton { mode: TravelMode.drive; text: @tr("Drive"); icon: @image-url("icons/car.svg"); }
+            ModeButton { mode: TravelMode.motorbike; text: @tr("Bike"); label: @tr("Motorbike"); icon: @image-url("icons/motorbike.svg"); }
+            ModeButton { mode: TravelMode.cycle; text: @tr("Cycle"); icon: @image-url("icons/cycle.svg"); }
+            ModeButton { mode: TravelMode.walk; text: @tr("Walk"); icon: @image-url("icons/walk.svg"); }
         }
         HorizontalLayout {
             spacing: 8px;
             Tile { label: @tr("By road"); value: Explore.distance != "" ? Explore.distance : Explore.routing ? "…" : "–"; strong: true; }
-            Tile { label: @tr("Time, estimated"); value: Explore.time != "" ? Explore.time : Explore.routing ? "…" : "–"; }
-            Tile { label: @tr("Straight line"); value: Explore.straight != "" ? Explore.straight : "–"; }
+            Tile { label: @tr("Time"); value: Explore.time != "" ? Explore.time : Explore.routing ? "…" : "–"; }
+            Tile { label: @tr("Arrival"); value: Explore.arrival != "" ? Explore.arrival : Explore.routing ? "…" : "–"; }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            if Explore.can-find-location: Button {
+                horizontal-stretch: 2;
+                text: @tr("Start");
+                icon: @image-url("icons/start.svg");
+                enabled: Explore.end != "" && !Explore.routing && Explore.route-trouble != ExploreTrouble.no-route;
+                clicked => { Guiding.start(); }
+            }
+            Button {
+                horizontal-stretch: 1;
+                quiet: true;
+                text: @tr("Steps");
+                icon: @image-url("icons/steps.svg");
+                enabled: Explore.distance != "";
+                clicked => { Guiding.listing = true; }
+            }
         }
         if Explore.route-trouble != ExploreTrouble.none: Label {
             text: Explore.route-trouble == ExploreTrouble.no-route ? Strings.explore-trouble(Explore.route-trouble)
@@ -567,7 +765,7 @@ export component RouteDrawer inherits Drawer {
         HorizontalLayout {
             spacing: 8px;
             Caption {
-                text: @tr("Without traffic. Both places are sent to the route service of FOSSGIS. © OpenStreetMap");
+                text: (Explore.straight != "" ? Strings.straight(Explore.straight) + ". " : "") + (Explore.mode == TravelMode.motorbike ? Strings.as-by-car() + " " : "") + @tr("The time is an estimate without traffic. Both places are sent to the route service of FOSSGIS. © OpenStreetMap");
                 font-size: 0.74rem;
                 horizontal-stretch: 1;
                 vertical-alignment: center;

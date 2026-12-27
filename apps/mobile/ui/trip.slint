@@ -1,65 +1,11 @@
 import { Theme } from "theme.slint";
-import { Backdrop, Button, Caption, Card, IconButton, Label, ProgressBar, Section, Sheet, Title } from "components.slint";
-import { Form, PlaceItem, SplitKind, Trips } from "models.slint";
+import { Backdrop, Edges, Button, Caption, Card, IconButton, Label, ProgressBar, Section, Sheet, Title } from "components.slint";
+import { Form, SplitKind, Trips } from "models.slint";
+import { PlanTab } from "plan.slint";
 import { Chip, ChipRow, DateField, Field, FormPage, TimeField } from "forms.slint";
 import { Strings } from "strings.slint";
 
 enum Tab { plan, expenses, balances, people }
-
-component PlanTab inherits VerticalLayout {
-    spacing: 16px;
-    if Trips.trip.description != "": Caption { text: Trips.trip.description; }
-    if Trips.planned != "": Label { text: Trips.planned; font-weight: 600; }
-    for day in Trips.days: Card {
-        VerticalLayout {
-            padding: 16px;
-            padding-right: 8px;
-            spacing: 10px;
-            HorizontalLayout {
-                Label { text: day.title; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
-                IconButton {
-                    icon: @image-url("icons/plus.svg");
-                    label: @tr("Add to {}", day.title);
-                    clicked => { Trips.new-activity(day.day); }
-                }
-            }
-            for activity in day.activities: HorizontalLayout {
-                spacing: 6px;
-                Rectangle {
-                    horizontal-stretch: 1;
-                    accessible-role: button;
-                    accessible-label: activity.time + " " + activity.title + ". " + activity.warning;
-                    accessible-action-default => { Trips.edit-activity(activity.id); }
-                    TouchArea { clicked => { Trips.edit-activity(activity.id); } }
-                    VerticalLayout {
-                        alignment: center;
-                        spacing: 1px;
-                        if activity.time != "": Caption { text: activity.time; color: Theme.ink-soft; font-weight: 700; }
-                        Label { text: activity.title; font-weight: 600; }
-                        if activity.detail != "": Caption { text: activity.detail; }
-                        if activity.notes != "": Caption { text: activity.notes; }
-                        if activity.warning != "": Caption { text: activity.warning; color: Theme.warn; font-weight: 600; }
-                    }
-                }
-                if activity.on-map: IconButton {
-                    icon: @image-url("icons/pin.svg");
-                    label: @tr("Show {} on the map", activity.title);
-                    clicked => { Trips.show-activity(activity.id); }
-                }
-                if !activity.first: IconButton {
-                    icon: @image-url("icons/up.svg");
-                    label: @tr("Move {} up", activity.title);
-                    clicked => { Trips.move-activity(activity.id, -1); }
-                }
-                if !activity.last: IconButton {
-                    icon: @image-url("icons/down.svg");
-                    label: @tr("Move {} down", activity.title);
-                    clicked => { Trips.move-activity(activity.id, 1); }
-                }
-            }
-        }
-    }
-}
 
 component ExpensesTab inherits VerticalLayout {
     in-out property <bool> history;
@@ -68,13 +14,15 @@ component ExpensesTab inherits VerticalLayout {
         VerticalLayout {
             padding: 16px;
             spacing: 10px;
-            for line in Trips.budget: VerticalLayout {
+            for line[index] in Trips.budget: VerticalLayout {
                 spacing: 4px;
                 HorizontalLayout {
+                    spacing: 10px;
                     Label { text: line.name; horizontal-stretch: 1; }
                     Label { text: line.amount; font-weight: 700; horizontal-alignment: right; wrap: no-wrap; }
                 }
-                ProgressBar { progress: line.part; label: line.name; }
+                // Red is for the budget. The others say what it went to.
+                ProgressBar { progress: line.part; label: line.name; fill: index == 0 ? Theme.accent : Theme.ink-soft; }
             }
         }
     }
@@ -179,7 +127,8 @@ component PeopleTab inherits VerticalLayout {
     for member in Trips.members: Card {
         background: member.left ? Theme.paper : Theme.surface;
         HorizontalLayout {
-            padding: 16px;
+            padding: 10px;
+            padding-left: 16px;
             padding-right: 8px;
             spacing: 4px;
             VerticalLayout {
@@ -255,11 +204,12 @@ export component TripPage inherits Rectangle {
             padding-left: 14px;
             padding-right: 14px;
             padding-bottom: 8px;
+            spacing: 2px;
             Title { text: Trips.trip.name; font-size: 1.5rem; }
             Caption { text: Trips.trip.dates + " · " + Trips.trip.when; }
         }
         ChipRow {
-            Rectangle { width: 6px; }
+            outside: 6px;
             Chip { text: @tr("Plan"); chosen: root.tab == Tab.plan; clicked => { root.tab = Tab.plan; } }
             Chip { text: @tr("Expenses"); chosen: root.tab == Tab.expenses; clicked => { root.tab = Tab.expenses; } }
             Chip { text: @tr("Balances"); chosen: root.tab == Tab.balances; clicked => { root.tab = Tab.balances; } }
@@ -276,11 +226,14 @@ export component TripPage inherits Rectangle {
         content-height: content.preferred-height;
         property <Tab> tab: root.tab;
         changed tab => { self.content-y = 0; }
+        property <int> day: Trips.day;
+        changed day => { self.content-y = 0; }
         content := VerticalLayout {
             width: parent.width;
             alignment: start;
             padding: Theme.margin;
             padding-top: 8px;
+            padding-bottom: root.bottom-inset + Theme.margin;
             if root.tab == Tab.plan: PlanTab { }
             if root.tab == Tab.expenses: ExpensesTab { }
             if root.tab == Tab.balances: BalancesTab { }
@@ -288,9 +241,12 @@ export component TripPage inherits Rectangle {
         }
     }
 
+    Edges { width: 100%; height: 100%; bottom-inset: root.bottom-inset; top-inset: -10px; }
+
     Sheet {
         width: 100%;
         height: 100%;
+        top-inset: root.top-inset;
         open: root.deleting;
         bottom-inset: root.bottom-inset + Theme.margin;
         dismissed => { root.deleting = false; }
@@ -298,45 +254,6 @@ export component TripPage inherits Rectangle {
         Label { text: @tr("Its plan, expenses, payments and people go with it. This can't be undone."); }
         Button { text: @tr("Delete the trip"); clicked => { root.deleting = false; Trips.delete-trip(); } }
         Button { quiet: true; text: @tr("Keep it"); clicked => { root.deleting = false; } }
-    }
-}
-
-export component ActivityFormPage inherits FormPage {
-    in property <[PlaceItem]> places;
-    title: Trips.activity-form.id != "" ? @tr("Edit the plan") : @tr("Add to the plan");
-    problem: Strings.problem(Trips.problem);
-    cancelled => { Trips.form = Form.none; }
-    saved => { Trips.save-activity(); }
-
-    Field { label: @tr("What"); hint: @tr("Visit the fort"); text <=> Trips.activity-form.title; }
-    DateField { label: @tr("Day"); value <=> Trips.activity-form.day; }
-    HorizontalLayout {
-        spacing: Theme.gap;
-        TimeField { label: @tr("From"); set <=> Trips.activity-form.starts; value <=> Trips.activity-form.start; }
-        TimeField { label: @tr("Until"); set <=> Trips.activity-form.ends; value <=> Trips.activity-form.end; }
-    }
-    HorizontalLayout {
-        spacing: Theme.gap;
-        Field { label: @tr("Minutes to get there"); input-type: InputType.number; text <=> Trips.activity-form.travel; }
-        Field { label: @tr("Estimated cost"); input-type: InputType.decimal; text <=> Trips.activity-form.cost; }
-    }
-    if root.places.length > 0: VerticalLayout {
-        spacing: 4px;
-        Caption { text: @tr("Place, from those you saved"); }
-        ChipRow {
-            for place in root.places: Chip {
-                text: place.name;
-                chosen: Trips.activity-form.place == place.position;
-                clicked => { Trips.activity-form.place = self.chosen ? "" : place.position; }
-            }
-        }
-    }
-    Field { label: @tr("Notes"); text <=> Trips.activity-form.notes; }
-    if Trips.activity-form.id != "": Button {
-        quiet: true;
-        text: @tr("Delete from the plan");
-        icon: @image-url("icons/trash.svg");
-        clicked => { Trips.delete-activity(Trips.activity-form.id); }
     }
 }
 
@@ -432,7 +349,7 @@ export component MemberFormPage inherits FormPage {
     problem: Strings.problem(Trips.problem);
     cancelled => { Trips.form = Form.none; }
     saved => { Trips.save-member(); }
-    Field { label: @tr("Name"); text <=> Trips.member-name; accepted => { Trips.save-member(); } }
+    Field { label: @tr("Name"); first: true; text <=> Trips.member-name; accepted => { Trips.save-member(); } }
 }
 
 export component PaymentFormPage inherits FormPage {

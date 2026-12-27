@@ -57,6 +57,7 @@ export component EmailPage inherits FormPage {
     Label { text: @tr("We send a code to your e-mail address. There is no password to remember."); }
     Field {
         label: @tr("E-mail address");
+        first: true;
         text <=> Accounts.address;
         accepted => { Accounts.send-code(); }
     }
@@ -72,6 +73,7 @@ export component CodePage inherits FormPage {
     Label { text: @tr("We sent 6 digits to {}. They work for 10 minutes.", Accounts.address); }
     Field {
         label: @tr("Code");
+        first: true;
         input-type: InputType.number;
         text <=> Accounts.code;
         accepted => { Accounts.sign-in(); }

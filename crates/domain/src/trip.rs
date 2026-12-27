@@ -2,7 +2,7 @@ use jiff::civil::{Date, Time};
 use mm_expense_engine::{MAX_AMOUNT, Minor};
 use serde::{Deserialize, Serialize};
 
-use crate::{ActivityId, Coordinate, Currency, MemberId, TripId};
+use crate::{ActivityId, Coordinate, Currency, MemberId, PlaceKind, TripId};
 
 const MAX_NAME: usize = 120;
 const MAX_NOTES: usize = 10_000;
@@ -123,22 +123,32 @@ impl Member {
     }
 }
 
-/// Something planned for a day of the trip.
+/// Something planned for a day of the trip, or an idea that has no day yet.
+/// The later fields are missing in older backups.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Activity {
     pub id: ActivityId,
     pub trip: TripId,
-    pub day: Date,
+    pub day: Option<Date>,
     /// The order within the day, which only people change.
     pub position: i64,
     pub title: String,
     pub notes: String,
     pub start: Option<Time>,
     pub end: Option<Time>,
-    /// From the activity before it.
+    /// From the activity before it, as people entered it.
     pub travel_minutes: Option<u32>,
     pub place: Option<Coordinate>,
     pub estimated_cost: Option<Minor>,
+    #[serde(default)]
+    pub kind: PlaceKind,
+    /// What the place is called, or empty.
+    #[serde(default)]
+    pub place_name: String,
+    #[serde(default)]
+    pub address: String,
+    #[serde(default)]
+    pub done: bool,
 }
 
 impl Activity {
@@ -146,7 +156,9 @@ impl Activity {
         name(&self.title)?;
         notes(&self.notes)?;
         amount(self.estimated_cost)?;
-        if !(trip.start..=trip.end).contains(&self.day) {
+        notes(&self.place_name)?;
+        notes(&self.address)?;
+        if self.day.is_some_and(|day| !(trip.start..=trip.end).contains(&day)) {
             return Err(TripError::OutsideTrip);
         }
         match (self.start, self.end) {
@@ -167,9 +179,10 @@ pub enum Conflict {
 }
 
 /// Finds the conflicts among one day's activities. Those without a time can't
-/// have any.
+/// have any. `way` knows the minutes between two of them, where nobody entered
+/// any.
 #[must_use]
-pub fn conflicts(activities: &[Activity]) -> Vec<Conflict> {
+pub fn conflicts(activities: &[Activity], way: impl Fn(&Activity, &Activity) -> Option<u32>) -> Vec<Conflict> {
     let mut timed: Vec<_> = activities.iter().filter_map(|a| Some((a.start?, a.end.or(a.start)?, a))).collect();
     timed.sort_by_key(|(start, end, a)| (*start, *end, a.position));
     let mut conflicts = Vec::new();
@@ -180,8 +193,11 @@ pub fn conflicts(activities: &[Activity]) -> Vec<Conflict> {
             let gap = busy_until.duration_until(start).as_mins();
             if start < busy_until {
                 conflicts.push(Conflict::Overlap(before.id, activity.id));
-            } else if let Some(needed) = activity.travel_minutes.map(i64::from).filter(|needed| *needed > gap) {
-                conflicts.push(Conflict::TooFar { from: before.id, to: activity.id, minutes_short: needed - gap });
+            } else {
+                let needed = activity.travel_minutes.or_else(|| way(before, activity)).map(i64::from);
+                if let Some(needed) = needed.filter(|needed| *needed > gap) {
+                    conflicts.push(Conflict::TooFar { from: before.id, to: activity.id, minutes_short: needed - gap });
+                }
             }
         }
         if latest.is_none_or(|(busy_until, _)| end >= busy_until) {
@@ -215,7 +231,7 @@ mod tests {
         Activity {
             id: ActivityId::generate(),
             trip: TripId::generate(),
-            day: date(2027, 2, 27),
+            day: Some(date(2027, 2, 27)),
             position: 0,
             title: "Fort Aguada".into(),
             notes: String::new(),
@@ -224,6 +240,10 @@ mod tests {
             travel_minutes,
             place: None,
             estimated_cost: None,
+            kind: PlaceKind::Sight,
+            place_name: String::new(),
+            address: String::new(),
+            done: false,
         }
     }
 
@@ -251,18 +271,27 @@ mod tests {
     fn an_activity_belongs_to_a_day_of_the_trip() {
         assert_eq!(activity(9, 10, None).validate(&trip()), Ok(()));
         assert_eq!(activity(10, 9, None).validate(&trip()), Err(TripError::Times));
-        let late = Activity { day: date(2027, 3, 3), ..activity(9, 10, None) };
+        let late = Activity { day: Some(date(2027, 3, 3)), ..activity(9, 10, None) };
         assert_eq!(late.validate(&trip()), Err(TripError::OutsideTrip));
+        assert_eq!(Activity { day: None, ..late }.validate(&trip()), Ok(()));
     }
 
     #[test]
     fn overlaps_and_short_ways_are_found() {
         let (fort, lunch, beach) = (activity(9, 13, None), activity(12, 13, None), activity(14, 16, Some(90)));
-        let found = conflicts(&[beach.clone(), lunch.clone(), fort.clone()]);
+        let unknown = |_: &Activity, _: &Activity| None;
+        let found = conflicts(&[beach.clone(), lunch.clone(), fort.clone()], unknown);
         assert_eq!(found[0], Conflict::Overlap(fort.id, lunch.id));
         assert!(matches!(found[1], Conflict::TooFar { to, minutes_short: 30, .. } if to == beach.id));
-        assert_eq!(conflicts(&[activity(9, 10, None), activity(10, 11, None)]), []);
+        let one_by_one = [activity(9, 10, None), activity(10, 11, None)];
+        assert_eq!(conflicts(&one_by_one, unknown), []);
+        // What people entered counts more than what a service found.
+        assert_eq!(conflicts(&one_by_one, |_, _| Some(20)).len(), 1);
+        assert_eq!(conflicts(&[activity(9, 10, None), activity(10, 11, Some(0))], |_, _| Some(20)), []);
         // One long activity overlaps all that start within it.
-        assert_eq!(conflicts(&[activity(9, 18, None), activity(10, 11, None), activity(12, 13, None)]).len(), 2);
+        assert_eq!(
+            conflicts(&[activity(9, 18, None), activity(10, 11, None), activity(12, 13, None)], unknown).len(),
+            2
+        );
     }
 }

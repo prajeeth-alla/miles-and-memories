@@ -49,3 +49,21 @@ export component KindBadge inherits Rectangle {
         colorize: root.strong ? white : Kinds.all[root.kind].color;
     }
 }
+
+// For the numbers of a day's stops on the map.
+export global Digits {
+    // The arrow that shows where the phone goes.
+    out property <image> heading: @image-url("icons/heading.svg");
+    out property <[image]> all: [
+        @image-url("icons/digits/0.svg"),
+        @image-url("icons/digits/1.svg"),
+        @image-url("icons/digits/2.svg"),
+        @image-url("icons/digits/3.svg"),
+        @image-url("icons/digits/4.svg"),
+        @image-url("icons/digits/5.svg"),
+        @image-url("icons/digits/6.svg"),
+        @image-url("icons/digits/7.svg"),
+        @image-url("icons/digits/8.svg"),
+        @image-url("icons/digits/9.svg"),
+    ];
+}

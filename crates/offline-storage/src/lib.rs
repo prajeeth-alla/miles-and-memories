@@ -6,6 +6,7 @@ use mm_domain::{Coordinate, SavedPlace};
 use rusqlite::{Connection, params};
 
 mod backup;
+mod routes;
 mod trips;
 
 pub use backup::{Backup, Restored};
@@ -27,6 +28,7 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE saved_places ADD COLUMN favourite INTEGER NOT NULL DEFAULT 0 CHECK (favourite IN (0, 1));
     ALTER TABLE saved_places ADD COLUMN list TEXT NOT NULL DEFAULT '';
     ALTER TABLE saved_places ADD COLUMN address TEXT NOT NULL DEFAULT '';",
+    include_str!("migrations/4-plan.sql"),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -164,6 +166,34 @@ mod tests {
         };
         storage.save_place(&sorted).unwrap();
         assert_eq!(storage.places().unwrap(), [sorted]);
+    }
+
+    #[test]
+    fn a_plan_from_before_ideas_stays_as_it_was() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection.pragma_update(None, "foreign_keys", true).unwrap();
+        for migration in &MIGRATIONS[..3] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection.pragma_update(None, "user_version", 3).unwrap();
+        let (trip, fort) = ("0193f0a0-0000-7000-8000-000000000001", "0193f0a0-0000-7000-8000-000000000002");
+        connection
+            .execute_batch(&format!(
+                "INSERT INTO trips VALUES ('{trip}', 'Goa', '', '2027-02-27', '2027-03-02', 'INR', NULL, 0, 7);
+                 INSERT INTO activities VALUES
+                     ('{fort}', '{trip}', '2027-02-28', 2, 'Fort', 'Water', '09:30:00', NULL, 25, 15.5, 73.8, 900);"
+            ))
+            .unwrap();
+        migrate(&mut connection).unwrap();
+        let storage = Storage { connection };
+        let trip = storage.trips().unwrap().remove(0);
+        let plan = storage.activities(trip.id).unwrap();
+        assert_eq!((plan.len(), plan[0].title.as_str(), plan[0].position), (1, "Fort", 2));
+        assert_eq!(plan[0].day.unwrap().to_string(), "2027-02-28");
+        assert_eq!((plan[0].travel_minutes, plan[0].estimated_cost, plan[0].done), (Some(25), Some(900), false));
+        // The table is a new one, and still goes with its trip.
+        assert!(storage.delete_trip(trip.id).unwrap());
+        assert_eq!(storage.activities(trip.id).unwrap(), []);
     }
 
     #[test]
