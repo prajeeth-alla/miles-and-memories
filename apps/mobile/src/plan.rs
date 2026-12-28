@@ -95,12 +95,16 @@ pub(crate) fn connect(ui: &App, controller: &Rc<Controller>) {
     ui.global::<Explore>().on_add_to_trip(on!(controller, c, || c.report(c.choose_trip())));
 
     let kept = controller.storage.setting(MODE).ok().flatten().unwrap_or_default();
-    trips.set_mode(match Mode::from_key(&kept) {
+    trips.set_mode(shown_mode(Mode::from_key(&kept)));
+}
+
+pub(crate) fn shown_mode(mode: Mode) -> TravelMode {
+    match mode {
         Mode::Drive => TravelMode::Drive,
         Mode::Motorbike => TravelMode::Motorbike,
         Mode::Cycle => TravelMode::Cycle,
         Mode::Walk => TravelMode::Walk,
-    });
+    }
 }
 
 pub(crate) fn mode_of(mode: TravelMode) -> Mode {

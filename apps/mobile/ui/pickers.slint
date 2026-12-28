@@ -67,14 +67,17 @@ component Calendar inherits VerticalLayout {
     }
 
     HorizontalLayout {
+        IconButton { icon: @image-url("icons/years-back.svg"); label: @tr("Year before"); clicked => { root.year -= 1; } }
         IconButton { icon: @image-url("icons/back.svg"); label: @tr("Month before"); clicked => { root.turn(-1); } }
         Title {
             text: Strings.months[root.month - 1] + " " + root.year;
+            font-size: 1.1rem;
             horizontal-stretch: 1;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
         IconButton { icon: @image-url("icons/forward.svg"); label: @tr("Month after"); clicked => { root.turn(1); } }
+        IconButton { icon: @image-url("icons/years-forward.svg"); label: @tr("Year after"); clicked => { root.year += 1; } }
     }
     Rectangle {
         height: 28px;

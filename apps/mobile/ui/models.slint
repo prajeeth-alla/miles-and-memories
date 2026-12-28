@@ -2,7 +2,7 @@ import { Date, Time } from "std-widgets.slint";
 
 export enum Problem {
     none, name, your-name, too-long, dates, currency, amount, times, outside-trip, plans-outside, estimates,
-    nobody, shares, percent, payers, same-person, failed
+    nobody, shares, percent, payers, same-person, nothing, waiting, failed
 }
 
 export enum TravelMode { drive, motorbike, cycle, walk }
@@ -67,7 +67,7 @@ export struct RegionItem {
 
 export enum PointerPhase { down, move, up, cancel }
 
-export enum Form { none, trip, activity, expense, member, payment }
+export enum Form { none, trip, activity, expense, member, payment, document, memory }
 
 // Why a form can't be saved. The words are in strings.slint.
 export enum SplitKind { equal, amounts, percent, ratio }
@@ -397,7 +397,7 @@ export global Guiding {
 export enum MapType { standard, satellite, terrain, light, dark }
 
 // Which place a search is for.
-export enum SearchFor { place, start, end, stop }
+export enum SearchFor { place, start, end, stop, memory }
 
 // Where a search looks.
 export enum Scope { anywhere, map, near-me }
@@ -446,6 +446,10 @@ export global Explore {
     in property <SpotItem> place;
 
     in-out property <TravelMode> mode;
+    // Before someone chose, there is no way to show.
+    in-out property <bool> mode-chosen;
+    // Asks how they go, and starts.
+    in-out property <bool> choosing-mode;
     in property <string> start;
     in property <string> end;
     in property <string> straight;
@@ -511,4 +515,198 @@ export global Accounts {
     callback sign-in;
     callback sign-out;
     callback delete-account;
+}
+
+// MARK: Documents
+
+// Why a chosen file isn't there. The words are in strings.slint.
+export enum FileTrouble { none, not-shown, too-large, failed }
+
+export struct FileItem {
+    id: string,
+    name: string,
+    detail: string,
+    // Not on this phone, which a restored backup can't change.
+    missing: bool,
+}
+
+export struct DocumentItem {
+    id: string,
+    // A position in Papers.all.
+    kind: int,
+    title: string,
+    reference: string,
+    notes: string,
+    trip: string,
+    // Until when it is good, or empty.
+    validity: string,
+    alarming: bool,
+    files: int,
+}
+
+export struct DocumentForm {
+    id: string,
+    kind: int,
+    title: string,
+    reference: string,
+    notes: string,
+    has-expiry: bool,
+    expires: Date,
+    // A position in Wallet.trips.
+    trip: int,
+}
+
+export global Wallet {
+    in-out property <bool> open;
+    // The phone's owner hasn't shown that it is them.
+    in property <bool> locked;
+    // The phone has a screen lock to ask for.
+    in property <bool> lockable;
+    in property <bool> asks: true;
+    // This system lets the app take files.
+    in property <bool> has-files;
+
+    in-out property <string> query;
+    // A position in Papers.all, or -1 for all.
+    in-out property <int> kind: -1;
+    // Those that there are any of.
+    in property <[int]> kinds;
+    in property <[DocumentItem]> documents;
+    in property <int> total;
+    in property <int> alarming;
+
+    in-out property <bool> viewing;
+    in property <DocumentItem> document;
+    in property <[FileItem]> files;
+    in-out property <bool> deleting;
+
+    // "No trip" first. The journal's form has them too.
+    in property <[string]> trips;
+    in-out property <DocumentForm> form;
+    in property <[FileItem]> form-files;
+    in property <bool> taking;
+    in property <FileTrouble> trouble;
+    in property <bool> no-calendar;
+
+    callback show;
+    callback leave;
+    // Its content came on the screen, or left it.
+    callback seen(bool);
+    callback unlock;
+    callback set-asks(bool);
+    callback changed-filter;
+    callback new;
+    callback view(string);
+    callback edit;
+    callback save;
+    callback cancel;
+    callback delete;
+    callback take-files;
+    callback remove-file(string);
+    callback open-file(int);
+    callback remind;
+}
+
+// MARK: Journal
+
+export enum JournalView { memories, places, summary }
+
+export struct MemoryItem {
+    id: string,
+    title: string,
+    text: string,
+    day: string,
+    // The first of its day in the list.
+    leads: bool,
+    place: string,
+    trip: string,
+    album: string,
+    highlight: bool,
+    photos: int,
+    cover-id: string,
+    cover: image,
+}
+
+export struct PhotoItem {
+    id: string,
+    picture: image,
+    missing: bool,
+}
+
+export struct VisitItem { name: string, detail: string }
+
+export struct FactItem { name: string, value: string }
+
+export struct MemoryForm {
+    id: string,
+    title: string,
+    text: string,
+    day: Date,
+    has-place: bool,
+    place: string,
+    album: string,
+    highlight: bool,
+    trip: int,
+}
+
+export global Journal {
+    in-out property <bool> open;
+    in-out property <JournalView> view;
+    in-out property <string> query;
+    // Of the albums, or -1 for all memories and -2 for the highlights.
+    in-out property <int> album: -1;
+    in property <[string]> albums;
+    in property <bool> has-highlights;
+    in property <[MemoryItem]> memories;
+    // There are more than the list shows.
+    in property <bool> more;
+    in property <int> total;
+    in property <[VisitItem]> places;
+    in property <[FactItem]> facts;
+    in property <[MemoryItem]> highlights;
+
+    in-out property <bool> viewing;
+    in property <MemoryItem> memory;
+    in property <[PhotoItem]> photos;
+    in-out property <bool> deleting;
+
+    in-out property <MemoryForm> form;
+    in property <[PhotoItem]> form-photos;
+    in property <bool> taking;
+    in property <FileTrouble> trouble;
+
+    callback show;
+    callback leave;
+    callback changed-filter;
+    callback show-more;
+    callback new;
+    callback view-memory(string);
+    callback edit;
+    callback save;
+    callback cancel;
+    callback delete;
+    callback set-highlight(bool);
+    callback take-photos;
+    callback remove-photo(string);
+    callback first-photo(string);
+    callback find-place;
+    callback clear-place;
+    callback open-photo(int);
+    callback show-memory;
+    callback show-visit(int);
+}
+
+// One photo, or one page of a document, on the whole screen.
+export global Viewer {
+    in-out property <bool> open;
+    // It is behind the lock of the documents.
+    in property <bool> of-documents;
+    in property <image> picture;
+    in property <bool> loading;
+    in property <bool> failed;
+    in property <int> page;
+    in property <int> pages;
+    in property <string> title;
+    callback turn(int);
+    callback close;
 }

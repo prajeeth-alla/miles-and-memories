@@ -21,6 +21,8 @@ pub enum TripError {
     Times,
     #[error("the day is outside the trip")]
     OutsideTrip,
+    #[error("there is nothing in it")]
+    Nothing,
 }
 
 /// A name without the space around it, or why it can't be one.
@@ -33,7 +35,12 @@ pub fn name(text: &str) -> Result<String, TripError> {
     }
 }
 
-fn notes(text: &str) -> Result<(), TripError> {
+/// Like a name, but it may be empty.
+pub(crate) fn short(text: &str) -> Result<(), TripError> {
+    if text.chars().count() > MAX_NAME { Err(TripError::TooLong) } else { Ok(()) }
+}
+
+pub(crate) fn notes(text: &str) -> Result<(), TripError> {
     if text.chars().count() > MAX_NOTES { Err(TripError::TooLong) } else { Ok(()) }
 }
 

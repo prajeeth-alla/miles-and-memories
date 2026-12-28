@@ -69,6 +69,42 @@ export component Field inherits VerticalLayout {
     }
 }
 
+// For more than a line. It grows with what is written.
+export component TextBox inherits VerticalLayout {
+    in property <string> label;
+    in property <string> hint;
+    in-out property <string> text <=> input.text;
+    spacing: 4px;
+    Caption { text: root.label; }
+    Rectangle {
+        height: max(120px, input.preferred-height + 28px);
+        border-radius: 14px;
+        border-width: input.has-focus ? 2px : 1px;
+        border-color: input.has-focus ? Theme.ink : Theme.line;
+        background: Theme.surface;
+        if input.text == "": Caption { x: 14px; y: 14px; width: parent.width - 28px; text: root.hint; }
+        input := TextInput {
+            x: 14px;
+            y: 14px;
+            width: parent.width - 28px;
+            height: parent.height - 28px;
+            font-size: 1rem;
+            color: Theme.ink;
+            single-line: false;
+            wrap: word-wrap;
+            accessible-role: text-input;
+            accessible-label: root.label;
+            property <length> line: 24px;
+            cursor-position-changed(at) => {
+                if (self.has-focus) {
+                    Focus.bottom = self.absolute-position.y + at.y + self.line;
+                    Focus.moves += 1;
+                }
+            }
+        }
+    }
+}
+
 component Picked inherits Frame {
     in property <string> label;
     in property <string> text;

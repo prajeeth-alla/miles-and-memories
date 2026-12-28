@@ -30,25 +30,25 @@ pub(crate) fn invalid(error: impl std::fmt::Display) -> StorageError {
 }
 
 /// Reads a text column as the domain writes that type in JSON.
-fn read<T: DeserializeOwned>(row: &Row<'_>, column: &str) -> Result<T, StorageError> {
+pub(crate) fn read<T: DeserializeOwned>(row: &Row<'_>, column: &str) -> Result<T, StorageError> {
     let text: String = row.get(column)?;
     serde_json::from_value(text.into()).map_err(invalid)
 }
 
-fn read_optional<T: DeserializeOwned>(row: &Row<'_>, column: &str) -> Result<Option<T>, StorageError> {
+pub(crate) fn read_optional<T: DeserializeOwned>(row: &Row<'_>, column: &str) -> Result<Option<T>, StorageError> {
     let text: Option<String> = row.get(column)?;
     text.map(|text| serde_json::from_value(text.into()).map_err(invalid)).transpose()
 }
 
 /// The text of a value that JSON writes as a string: an ID, a day, a role.
-fn text(value: &impl Serialize) -> Result<String, StorageError> {
+pub(crate) fn text(value: &impl Serialize) -> Result<String, StorageError> {
     match serde_json::to_value(value).map_err(invalid)? {
         serde_json::Value::String(text) => Ok(text),
         other => Err(invalid(format!("{other} is no text"))),
     }
 }
 
-fn optional_text(value: Option<&impl Serialize>) -> Result<Option<String>, StorageError> {
+pub(crate) fn optional_text(value: Option<&impl Serialize>) -> Result<Option<String>, StorageError> {
     value.map(text).transpose()
 }
 
@@ -58,7 +58,7 @@ fn of_its_trip(saved: usize) -> Result<(), StorageError> {
 }
 
 /// Runs a query and reads each row.
-fn all<T>(
+pub(crate) fn all<T>(
     connection: &Connection,
     sql: &str,
     parameters: impl rusqlite::Params,

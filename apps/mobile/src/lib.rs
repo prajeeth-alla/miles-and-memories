@@ -8,6 +8,8 @@ mod app;
 mod backup;
 mod explore;
 mod guidance;
+mod journal;
+mod keepsakes;
 mod location;
 mod looks;
 mod markers;
@@ -16,6 +18,7 @@ mod plan;
 mod stats;
 mod trips;
 mod vault;
+mod wallet;
 
 #[cfg(target_os = "android")]
 mod android;

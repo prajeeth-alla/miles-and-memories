@@ -13,7 +13,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use crate::app::{Controller, Failure, USER_AGENT, now_ms, on, position_text, with_controller};
 use crate::guidance::arrival;
 use crate::markers::{found_marker, kind_at, kind_index, marker};
-use crate::plan::mode_of;
+use crate::plan::{mode_of, shown_mode};
 use crate::{App, Explore, ExploreTrouble, Page, Panel, Scope, SearchFor, SpotItem, Strings, TravelMode, Trips};
 
 /// Closer than this the view says what "near" means. Further out it is a whole
@@ -21,6 +21,8 @@ use crate::{App, Explore, ExploreTrouble, Page, Panel, Scope, SearchFor, SpotIte
 const REGION: f64 = 6.0;
 /// So many routes stay at hand, to change between ways of travel.
 const ROUTES: usize = 12;
+/// How someone went last.
+const MODE: &str = "travel-mode";
 /// A place this many metres from its road gets a line to it.
 const OFF_ROAD: f64 = 15.0;
 /// Above the drawer with the route: the map's credit, and half a marker.
@@ -190,7 +192,12 @@ pub(crate) fn connect(ui: &App, controller: &std::rc::Rc<Controller>) {
     explore.on_keep(on!(controller, c, || c.report(c.keep())));
     explore.on_directions(on!(controller, c, || c.directions()));
     explore.on_swap(on!(controller, c, || c.swap_ends()));
-    explore.on_set_mode(on!(controller, c, |mode| c.set_mode(mode)));
+    explore.on_set_mode(on!(controller, c, |mode| c.report(c.set_mode(mode))));
+    // Nobody is taken for a driver before they said so.
+    if let Some(kept) = controller.storage.setting(MODE).ok().flatten() {
+        explore.set_mode(shown_mode(Mode::from_key(&kept)));
+        explore.set_mode_chosen(true);
+    }
     explore.on_forget_recent(on!(controller, c, || c.report(c.forget_recent())));
     #[cfg(target_os = "android")]
     {
@@ -308,8 +315,12 @@ impl Controller {
         if text.is_empty() && kind.is_none() {
             return;
         }
-        let of_plan = (ui.global::<Explore>().get_search_for() == SearchFor::Stop).then(|| self.around_the_plan());
-        let near = of_plan.flatten().or_else(|| match self.view().filter(|(_, zoom)| *zoom >= REGION) {
+        let of_trip = match ui.global::<Explore>().get_search_for() {
+            SearchFor::Stop => self.around_the_plan(),
+            SearchFor::Memory => self.around_the_memory(),
+            _ => None,
+        };
+        let near = of_trip.or_else(|| match self.view().filter(|(_, zoom)| *zoom >= REGION) {
             Some((bounds, _)) => Some(bounds.center()),
             None => self.last_location(),
         });
@@ -468,6 +479,7 @@ impl Controller {
                 self.open_spot(spot, true);
             }
             SearchFor::Stop => self.stop_found(&spot),
+            SearchFor::Memory => self.memory_place_found(&spot),
             SearchFor::Start => {
                 choose_end(&self.explore.start, &self.explore.end, spot);
                 self.update_route();
@@ -714,7 +726,7 @@ impl Controller {
         match wanted {
             SearchFor::Start => self.explore.start.take(),
             SearchFor::End => self.explore.end.take(),
-            SearchFor::Place | SearchFor::Stop => return,
+            SearchFor::Place | SearchFor::Stop | SearchFor::Memory => return,
         };
         self.explore.awaits_here.set(Some(wanted));
         self.update_route();
@@ -752,7 +764,7 @@ impl Controller {
         let (end, other) = match wanted {
             SearchFor::Start => (&self.explore.start, &self.explore.end),
             SearchFor::End => (&self.explore.end, &self.explore.start),
-            SearchFor::Place | SearchFor::Stop => return,
+            SearchFor::Place | SearchFor::Stop | SearchFor::Memory => return,
         };
         let empty = end.borrow().is_none();
         if empty && ui.global::<Explore>().get_panel() == Panel::Route {
@@ -770,9 +782,16 @@ impl Controller {
         self.update_route();
     }
 
-    fn set_mode(&self, mode: TravelMode) {
-        self.with_ui(|ui| ui.global::<Explore>().set_mode(mode));
-        self.update_route();
+    /// Kept for the next way, which begins with it.
+    fn set_mode(&self, mode: TravelMode) -> Result<(), Failure> {
+        let Some(ui) = self.ui.upgrade() else { return Ok(()) };
+        ui.global::<Explore>().set_mode(mode);
+        ui.global::<Explore>().set_mode_chosen(true);
+        if ui.global::<Explore>().get_panel() == Panel::Route {
+            self.update_route();
+        }
+        self.storage.set_setting(MODE, mode_of(mode).key())?;
+        Ok(())
     }
 
     pub(crate) fn update_route(&self) {
@@ -810,6 +829,9 @@ impl Controller {
         self.with_map(|map| map.show_route(vec![DrawnRoute { line: vec![from, to], on_roads: false }]));
         self.fit(vec![from, to], self.route_margin());
 
+        if !explore.get_mode_chosen() {
+            return;
+        }
         let mode = mode_of(explore.get_mode());
         let known = self.explore.routes.borrow().iter().find_map(|known| {
             (known.mode == mode && known.from == from && known.to == to).then(|| known.route.clone())

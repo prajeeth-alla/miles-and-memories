@@ -38,6 +38,8 @@ use crate::style::MapStyle;
 const PLACES: &str = "mm-places";
 const LOCATION: &str = "mm-location";
 const ROUTE: &str = "mm-route";
+const PASSED: &str = "mm-passed";
+const PASSED_END: &str = "mm-passed-end";
 const FINDS: &str = "mm-finds";
 const FOCUS: &str = "mm-focus";
 /// How far from a finger a place still counts as touched, in logical pixels.
@@ -153,6 +155,15 @@ pub struct DrawnRoute {
     pub on_roads: bool,
 }
 
+/// What of the route is behind someone.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Passed {
+    /// The last one ends where they are, and the others are of earlier routes.
+    pub lines: Vec<Vec<Coordinate>>,
+    /// They are on the route, so that it goes on to their marker.
+    pub on_route: bool,
+}
+
 /// What covers the map's edges, in logical pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Margins {
@@ -207,6 +218,7 @@ enum Command {
     Places(Vec<Marker>),
     Location(Option<Location>),
     Route(Vec<DrawnRoute>),
+    Passed(Passed),
     Finds(Vec<Marker>),
     Focus(Option<Marker>),
     Fit(Vec<Coordinate>, Margins),
@@ -259,6 +271,8 @@ const APPROACH: Duration = Duration::from_millis(900);
 /// Between two steps of a moving location. 30 a second look even, and cost half
 /// as much as 60.
 const STEP: Duration = Duration::from_millis(33);
+/// The end of the way behind, in metres, that moves in the same frame as the map.
+const END: f64 = 80.0;
 /// Between two notices of the visible area while the map follows.
 const VIEWPORT_PAUSE: Duration = Duration::from_millis(500);
 
@@ -340,6 +354,12 @@ impl MapEngine {
     /// where it was.
     pub fn show_location(&self, location: Option<Location>) {
         self.send(Command::Location(location));
+    }
+
+    /// Shades what is behind. Call it with each location that is on the way, and
+    /// before [`Self::show_location`]. Another route takes it off.
+    pub fn show_passed(&self, passed: Passed) {
+        self.send(Command::Passed(passed));
     }
 
     /// Draws the parts of the way between two places. Without any it is off.
@@ -431,10 +451,16 @@ struct Worker {
     following: Option<Following>,
     /// What shall be up on the screen, while the map turns there.
     turning: Option<f64>,
+    /// Something leapt, and the map has to go there too.
+    unsettled: bool,
     /// When the location and the map moved last.
     stepped: Instant,
     viewport_told: Instant,
     route: Vec<DrawnRoute>,
+    /// Up to where the marker is going, and up to where it came from. The way
+    /// between the two is shaded as the marker goes it.
+    passing: Option<Passed>,
+    passed: Passed,
     finds: Vec<Marker>,
     focus: Option<Marker>,
     style_loaded: bool,
@@ -483,9 +509,12 @@ impl Worker {
             location: None,
             following: None,
             turning: None,
+            unsettled: false,
             stepped: Instant::now(),
             viewport_told: Instant::now(),
             route: Vec::new(),
+            passing: None,
+            passed: Passed::default(),
             finds: Vec::new(),
             focus: None,
             style_loaded: false,
@@ -574,9 +603,12 @@ impl Worker {
             }
             Command::Pointer(pointer, at) => self.pointer(pointer, at),
             Command::Pinch(step) => {
-                self.following = None;
-                if step.degrees != 0.0 {
+                if step.degrees != 0.0 && self.following.as_ref().is_none_or(|it| it.wants.bearing.is_none()) {
                     self.turning = None;
+                }
+                if self.following.is_some() {
+                    self.pinch_following(&step);
+                    return Ok(());
                 }
                 let pan = ScreenCoordinate::new(step.pan_x, step.pan_y);
                 self.delta(step.x, step.y, false, pan, step.scale.log2(), -step.degrees);
@@ -613,6 +645,7 @@ impl Worker {
             }
             Command::Follow(wants) => {
                 self.turning = wants.bearing.or(self.turning);
+                self.unsettled = true;
                 match &mut self.following {
                     Some(Following { wants: old, .. })
                         if wants.zoom.is_none() && (old.pitch, old.looks_ahead) == (wants.pitch, wants.looks_ahead) =>
@@ -626,6 +659,7 @@ impl Worker {
             Command::TurnTo(bearing) => self.turning = Some(bearing),
             Command::Location(location) => {
                 let now = Instant::now();
+                self.unsettled = true;
                 match (&mut self.location, location) {
                     (Some(glide), Some(location)) => glide.go_to(location, now),
                     (_, location) => {
@@ -636,7 +670,17 @@ impl Worker {
             }
             Command::Route(route) => {
                 self.route = route;
+                self.passing = None;
+                self.passed = Passed::default();
                 self.draw_route()?;
+                self.draw_passed()?;
+                self.draw_passed_end(None)?;
+            }
+            Command::Passed(passing) => {
+                let before = self.passing.replace(passing.clone());
+                let on_route = passing.on_route;
+                self.passed = Passed { on_route, ..before.unwrap_or(passing) };
+                self.draw_passed()?;
             }
             Command::Finds(finds) => {
                 self.finds = finds;
@@ -707,6 +751,18 @@ impl Worker {
         self.turning = None;
     }
 
+    /// Zooms around the location, which it stays on.
+    fn pinch_following(&mut self, step: &Pinch) {
+        let camera = self.recognizer.camera().camera();
+        let zoom = (camera.zoom + step.scale.log2()).clamp(2.0, 20.0);
+        let Some(following) = &mut self.following else { return };
+        following.from.zoom = Some(zoom);
+        following.wants.zoom = Some(zoom);
+        let bearing = following.wants.bearing.is_none().then_some(camera.bearing - step.degrees);
+        let camera = CameraOptions { zoom: Some(zoom), bearing, ..Default::default() };
+        self.recognizer.camera_mut().jump_to(&camera);
+    }
+
     fn approach(&mut self, wants: Follow, now: Instant) {
         let camera = self.recognizer.camera().camera();
         let from = CameraOptions {
@@ -721,7 +777,8 @@ impl Worker {
 
     /// Whether the location or the map is on its way.
     fn moves(&self, now: Instant) -> bool {
-        self.turning.is_some()
+        self.unsettled
+            || self.turning.is_some()
             || self.location.as_ref().is_some_and(|glide| glide.moves(self.stepped.min(now)))
             || self.following.as_ref().is_some_and(|following| self.stepped < following.begun + APPROACH)
     }
@@ -735,6 +792,7 @@ impl Worker {
         // After a rest there is no long step to make up for.
         let seconds = now.saturating_duration_since(self.stepped).as_secs_f64().min(0.1);
         self.stepped = now;
+        self.unsettled = false;
         let location = self.draw_location(now)?;
         let mut camera = CameraOptions::default();
         if let Some(to) = self.turning {
@@ -976,6 +1034,8 @@ impl Worker {
     fn draw_all(&mut self) -> Result<(), Failure> {
         self.add_images()?;
         self.draw_route()?;
+        self.draw_passed()?;
+        self.draw_passed_end(None)?;
         self.draw_places()?;
         self.draw_finds()?;
         self.draw_location(Instant::now())?;
@@ -1000,22 +1060,7 @@ impl Worker {
         let features: Vec<_> = self
             .route
             .iter()
-            .map(|route| {
-                // Over the antimeridian it goes on, instead of around the world.
-                let mut last = route.line.first().map_or(0.0, |at| at.longitude());
-                let line: Vec<_> = route
-                    .line
-                    .iter()
-                    .map(|at| {
-                        last += (at.longitude() - last + 180.0).rem_euclid(360.0) - 180.0;
-                        [last, at.latitude()]
-                    })
-                    .collect();
-                serde_json::json!({
-                    "type": "Feature", "properties": { "roads": route.on_roads },
-                    "geometry": { "type": "LineString", "coordinates": line },
-                })
-            })
+            .map(|route| line_feature(&route.line, serde_json::json!({ "roads": route.on_roads })))
             .collect();
         let line = |id: &str, roads: bool, paint: serde_json::Value| {
             serde_json::json!({
@@ -1034,6 +1079,21 @@ impl Worker {
             ),
         ];
         self.draw_features(ROUTE, &features, &layers)
+    }
+
+    fn draw_passed(&mut self) -> Result<(), Failure> {
+        let lines = self.passed.lines.iter().filter(|line| line.len() > 1);
+        let features: Vec<_> = lines.map(|line| line_feature(line, serde_json::json!({}))).collect();
+        self.draw_features(PASSED, &features, &[passed_layer("mm-passed-line", PASSED)])
+    }
+
+    /// Its last metres once more, and from there to the marker. A long line may
+    /// come a frame late, and this one doesn't.
+    fn draw_passed_end(&mut self, marker: Option<Coordinate>) -> Result<(), Failure> {
+        let mut line = self.passed.lines.last().map(|line| last_metres(line, END)).unwrap_or_default();
+        line.extend(marker.filter(|_| self.passed.on_route && !line.is_empty()));
+        let features = if line.len() > 1 { vec![line_feature(&line, serde_json::json!({}))] } else { Vec::new() };
+        self.draw_features(PASSED_END, &features, &[passed_layer("mm-passed-end-line", PASSED_END)])
     }
 
     fn draw_finds(&mut self) -> Result<(), Failure> {
@@ -1081,6 +1141,9 @@ impl Worker {
                 "icon-allow-overlap": true, "icon-ignore-placement": true,
             },
         });
+        if self.passing.is_some() {
+            self.draw_passed_end(location.map(|location| location.at))?;
+        }
         self.draw_features(LOCATION, &features, &[area, dot, arrow])?;
         Ok(location)
     }
@@ -1104,7 +1167,7 @@ impl Worker {
             return Ok(());
         }
         map.add_geojson_source(source, data, &GeoJsonSourceOptions::default())?;
-        if source == LOCATION {
+        if matches!(source, LOCATION | PASSED_END) {
             // What moves with the map must be drawn in the same frame as the map.
             map.set_style_source_options(
                 source,
@@ -1178,6 +1241,42 @@ fn progress(id: i64, status: OfflineRegionStatus) -> RegionProgress {
         required_is_known: status.required_resource_count_is_precise,
         bytes: status.completed_resource_size,
     }
+}
+
+fn line_feature(line: &[Coordinate], properties: serde_json::Value) -> serde_json::Value {
+    // Over the antimeridian it goes on, instead of around the world.
+    let mut last = line.first().map_or(0.0, |at| at.longitude());
+    let line: Vec<_> = line
+        .iter()
+        .map(|at| {
+            last += (at.longitude() - last + 180.0).rem_euclid(360.0) - 180.0;
+            [last, at.latitude()]
+        })
+        .collect();
+    serde_json::json!({
+        "type": "Feature", "properties": properties,
+        "geometry": { "type": "LineString", "coordinates": line },
+    })
+}
+
+/// As wide as the route, which it covers.
+fn passed_layer(id: &str, source: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "type": "line", "source": source,
+        "paint": { "line-color": "#F2A9AC", "line-width": 5.5 },
+        "layout": { "line-cap": "round", "line-join": "round" },
+    })
+}
+
+/// The points at the end of a line, and the one where that many metres begin.
+fn last_metres(line: &[Coordinate], metres: f64) -> Vec<Coordinate> {
+    let mut length = 0.0;
+    let mut from = line.len().saturating_sub(1);
+    while from > 0 && length < metres {
+        length += line[from - 1].metres_to(line[from]);
+        from -= 1;
+    }
+    line[from..].to_vec()
 }
 
 fn marker_feature(marker: &Marker) -> serde_json::Value {

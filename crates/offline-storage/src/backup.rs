@@ -1,13 +1,23 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::path::Path;
 
-use mm_domain::{Activity, Expense, Member, Payment, SavedPlace, Trip};
+use mm_domain::{Activity, Document, Expense, FileId, Member, Memory, Payment, SavedPlace, Trip};
 use serde::{Deserialize, Serialize};
 
 use crate::trips::invalid;
-use crate::{HistoryEntry, Storage, StorageError};
+use crate::{Files, HistoryEntry, Storage, StorageError};
+
+/// More than anyone types, and little enough to hold in memory.
+const LARGEST_TEXT: u64 = 64 * 1024 * 1024;
+/// The app makes its photos far smaller.
+const LARGEST_PHOTO: u64 = 64 * 1024 * 1024;
 
 /// Everything that a person entered, to take to another phone. It is JSON and
 /// not the database itself: a file from outside must never be opened as one.
+/// After the JSON's line come the photos, one after the other. The files of
+/// documents are not in it, because nothing encrypts it.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Backup {
     app: App,
@@ -16,6 +26,20 @@ pub struct Backup {
     settings: BTreeMap<String, String>,
     places: Vec<SavedPlace>,
     trips: Vec<TripBackup>,
+    #[serde(default)]
+    documents: Vec<Document>,
+    #[serde(default)]
+    memories: Vec<Memory>,
+    #[serde(default)]
+    photos: Vec<PhotoBackup>,
+}
+
+/// How many bytes of the file are this photo's.
+#[derive(Debug, Serialize, Deserialize)]
+struct PhotoBackup {
+    id: FileId,
+    bytes: u64,
+    small_bytes: u64,
 }
 
 /// Tells our files from any other JSON.
@@ -41,12 +65,65 @@ struct TripBackup {
 pub struct Restored {
     pub trips: usize,
     pub places: usize,
+    pub documents: usize,
+    pub memories: usize,
 }
 
 impl Backup {
     /// Changes when an older app could no longer read the file. Since 2 an
-    /// activity may have no day.
-    const FORMAT: u32 = 2;
+    /// activity may have no day, and since 3 there are documents, memories and
+    /// photos.
+    const FORMAT: u32 = 3;
+
+    /// Writes the file: what people entered, and the photos that are here.
+    pub fn write(&mut self, files: &Files, out: &mut impl Write) -> Result<(), StorageError> {
+        // A photo can be missing, after a restore of the database alone.
+        self.photos = (self.memories.iter().flat_map(|memory| &memory.photos))
+            .filter_map(|id| {
+                let bytes = std::fs::metadata(files.photo(*id)).ok()?.len();
+                let small_bytes = std::fs::metadata(files.small_photo(*id)).ok()?.len();
+                Some(PhotoBackup { id: *id, bytes, small_bytes })
+            })
+            .collect();
+        out.write_all(&self.to_json()?)?;
+        out.write_all(b"\n")?;
+        for photo in &self.photos {
+            copy(&mut File::open(files.photo(photo.id))?, out, photo.bytes)?;
+            copy(&mut File::open(files.small_photo(photo.id))?, out, photo.small_bytes)?;
+        }
+        Ok(out.flush()?)
+    }
+
+    /// Reads a file, and puts its photos where this phone has none. It returns
+    /// those, for the caller to delete if the rest can't be restored.
+    pub fn read(input: impl Read, files: &Files) -> Result<(Self, Vec<FileId>), StorageError> {
+        let mut input = BufReader::new(input);
+        let mut json = Vec::new();
+        input.by_ref().take(LARGEST_TEXT + 1).read_until(b'\n', &mut json)?;
+        if json.len() as u64 > LARGEST_TEXT {
+            return Err(invalid("too large for a backup"));
+        }
+        let backup = Self::from_json(&json)?;
+        let named: HashSet<_> = backup.memories.iter().flat_map(|memory| &memory.photos).collect();
+        let mut added = Vec::new();
+        let result = backup.photos.iter().try_for_each(|photo| {
+            if photo.bytes.max(photo.small_bytes) > LARGEST_PHOTO || !named.contains(&photo.id) {
+                return Err(invalid("a photo is too large, or of no memory"));
+            }
+            let (large, small) = (files.photo(photo.id), files.small_photo(photo.id));
+            if large.exists() && small.exists() {
+                return copy(&mut input, &mut io::sink(), photo.bytes + photo.small_bytes);
+            }
+            added.push(photo.id);
+            take_file(&mut input, &large, photo.bytes)?;
+            take_file(&mut input, &small, photo.small_bytes)
+        });
+        if let Err(error) = result {
+            added.iter().for_each(|id| drop(files.delete_photo(*id)));
+            return Err(error);
+        }
+        Ok((backup, added))
+    }
 
     pub fn to_json(&self) -> Result<Vec<u8>, StorageError> {
         serde_json::to_vec(self).map_err(invalid)
@@ -66,6 +143,14 @@ impl Backup {
         }
         serde_json::from_slice(json).map_err(invalid)
     }
+}
+
+fn copy(from: &mut impl Read, to: &mut impl Write, bytes: u64) -> Result<(), StorageError> {
+    if io::copy(&mut from.take(bytes), to)? == bytes { Ok(()) } else { Err(invalid("a photo is cut short")) }
+}
+
+fn take_file(from: &mut impl Read, path: &Path, bytes: u64) -> Result<(), StorageError> {
+    copy(from, &mut File::create(path)?, bytes)
 }
 
 /// Settings that mean nothing on another phone, or are nobody else's business.
@@ -96,6 +181,9 @@ impl Storage {
                 settings: storage.settings()?.into_iter().filter(|(name, _)| !stays_here(name)).collect(),
                 places: storage.places()?,
                 trips: trips.collect::<Result<_, StorageError>>()?,
+                documents: storage.documents()?,
+                memories: storage.memories()?,
+                photos: Vec::new(),
             })
         })
     }
@@ -122,6 +210,16 @@ impl Storage {
                 storage.restore_trip(trip)?;
                 restored.trips += 1;
             }
+            let here = storage.documents()?;
+            for document in backup.documents.iter().filter(|new| here.iter().all(|known| known.id != new.id)) {
+                storage.save_document(document)?;
+                restored.documents += 1;
+            }
+            let here = storage.memories()?;
+            for memory in backup.memories.iter().filter(|new| here.iter().all(|known| known.id != new.id)) {
+                storage.save_memory(memory)?;
+                restored.memories += 1;
+            }
             Ok(restored)
         })
     }
@@ -146,6 +244,8 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::tests::Place;
+    use crate::keepsakes::tests::{document, memory};
     use crate::trips::tests::{expense, with_trip};
     use mm_domain::Coordinate;
 
@@ -175,6 +275,8 @@ mod tests {
         storage.save_expense(&dinner, 2).unwrap();
         storage.save_activity(&idea(&trip), &trip).unwrap();
         storage.save_place(&SavedPlace::new("Fort", Coordinate::new(15.5, 73.8).unwrap(), 3).unwrap()).unwrap();
+        storage.save_document(&document(Some(trip.id))).unwrap();
+        storage.save_memory(&memory(Some(trip.id))).unwrap();
         storage.set_setting("currency", "INR").unwrap();
         storage.set_setting("phone.voice", "en-in-x").unwrap();
         storage
@@ -184,9 +286,49 @@ mod tests {
     fn a_new_phone_gets_everything_back() {
         let old = full();
         let new = Storage::in_memory().unwrap();
-        assert_eq!(new.restore(&read(&json(&old)).unwrap()).unwrap(), Restored { trips: 1, places: 1 });
+        assert_eq!(
+            new.restore(&read(&json(&old)).unwrap()).unwrap(),
+            Restored { trips: 1, places: 1, documents: 1, memories: 1 }
+        );
         // The history too, and in the same order.
         assert_eq!(json(&new), json(&old));
+    }
+
+    #[test]
+    fn photos_come_along_and_a_missing_one_is_left_out() {
+        let ((_a, old_files), (_b, new_files)) = (Place::new(), Place::new());
+        let old = full();
+        let photos = old.memories().unwrap().remove(0).photos;
+        std::fs::write(old_files.photo(photos[1]), b"large\n\nphoto").unwrap();
+        std::fs::write(old_files.small_photo(photos[1]), b"small").unwrap();
+        let mut file = Vec::new();
+        old.back_up(0).unwrap().write(&old_files, &mut file).unwrap();
+
+        let (backup, added) = Backup::read(&file[..], &new_files).unwrap();
+        assert_eq!(added, [photos[1]]);
+        assert_eq!(Storage::in_memory().unwrap().restore(&backup).unwrap().memories, 1);
+        assert_eq!(std::fs::read(new_files.photo(photos[1])).unwrap(), b"large\n\nphoto");
+        assert_eq!(std::fs::read(new_files.small_photo(photos[1])).unwrap(), b"small");
+        // The second time there is nothing to add.
+        assert_eq!(Backup::read(&file[..], &new_files).unwrap().1, []);
+
+        // Cut short, it leaves nothing behind.
+        let (_c, third) = Place::new();
+        assert!(Backup::read(&file[..file.len() - 2], &third).is_err());
+        assert_eq!(std::fs::read_dir(third.photos()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_backup_from_before_the_journal_can_be_restored() {
+        let mut old = json(&full());
+        old["format"] = 2.into();
+        for new in ["documents", "memories", "photos"] {
+            old.as_object_mut().unwrap().remove(new);
+        }
+        let (_place, files) = Place::new();
+        let (backup, _) = Backup::read(old.to_string().as_bytes(), &files).unwrap();
+        let restored = Storage::in_memory().unwrap().restore(&backup).unwrap();
+        assert_eq!(restored, Restored { trips: 1, places: 1, documents: 0, memories: 0 });
     }
 
     #[test]
@@ -238,7 +380,7 @@ mod tests {
     fn other_files_and_newer_backups_are_refused() {
         assert!(matches!(Backup::from_json(b"{\"hello\": 1}"), Err(StorageError::Corrupt(_))));
         assert!(matches!(Backup::from_json(b"\xff\xd8\xff"), Err(StorageError::Corrupt(_))));
-        let newer = b"{\"app\": \"miles-and-memories\", \"format\": 3, \"anything\": []}";
-        assert!(matches!(Backup::from_json(newer), Err(StorageError::NewerSchema { found: 3, known: 2 })));
+        let newer = b"{\"app\": \"miles-and-memories\", \"format\": 4, \"anything\": []}";
+        assert!(matches!(Backup::from_json(newer), Err(StorageError::NewerSchema { found: 4, known: 3 })));
     }
 }

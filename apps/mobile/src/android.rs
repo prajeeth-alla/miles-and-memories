@@ -193,6 +193,78 @@ pub(crate) fn unseal(sealed: &[u8]) -> Result<Vec<u8>, Failure> {
     convert(jni_str!("unseal"), sealed)
 }
 
+/// Opens the picker for photos or for documents. `keepsakes::taken` hears of
+/// what was chosen, also when it was nothing.
+pub(crate) fn take_files(photos: bool) -> Result<(), Failure> {
+    with_activity(|env, activity| {
+        env.call_method(activity, jni_str!("takeFiles"), jni_sig!("(Z)V"), &[JValue::Bool(photos)])?;
+        Ok(())
+    })
+}
+
+pub(crate) fn taken() -> String {
+    text(jni_str!("taken"))
+}
+
+/// Width, height and pages in four bytes each, and the pixels. It takes a
+/// while, so it is for another thread, and holds nothing up.
+pub(crate) fn picture(path: &str, sealed: bool, page: i32, limit: i32) -> Result<Vec<u8>, Failure> {
+    let activity = with_activity(|env, activity| env.new_global_ref(activity))?;
+    let vm = jni::JavaVM::singleton()?;
+    let bytes = vm.attach_current_thread(|env| -> Result<_, jni::errors::Error> {
+        let result = (|| {
+            let path = env.new_string(path)?;
+            let arguments = [JValue::Object(&path), JValue::Bool(sealed), JValue::Int(page), JValue::Int(limit)];
+            let bytes = env
+                .call_method(&activity, jni_str!("picture"), jni_sig!("(Ljava/lang/String;ZII)[B"), &arguments)?
+                .l()?;
+            let bytes = env.cast_local::<JByteArray>(bytes)?;
+            env.convert_byte_array(&bytes)
+        })();
+        if env.exception_check() {
+            env.exception_clear();
+        }
+        result
+    })?;
+    Ok(bytes)
+}
+
+pub(crate) fn has_screen_lock() -> bool {
+    let has = with_activity(|env, activity| {
+        Ok(env.call_method(activity, jni_str!("hasScreenLock"), jni_sig!("()Z"), &[])?.z()?)
+    });
+    // Without an answer, the documents stay behind the question.
+    has.unwrap_or(true)
+}
+
+/// `Controller::unlocked` hears the answer.
+pub(crate) fn ask_for_screen_lock(title: &str) {
+    report(with_activity(|env, activity| {
+        let title = env.new_string(title)?;
+        let method = jni_str!("askForScreenLock");
+        env.call_method(activity, method, jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&title)])?;
+        Ok(())
+    }));
+}
+
+pub(crate) fn hide_in_recents(hide: bool) {
+    report(with_activity(|env, activity| {
+        env.call_method(activity, jni_str!("hideInRecents"), jni_sig!("(Z)V"), &[JValue::Bool(hide)])?;
+        Ok(())
+    }));
+}
+
+/// `day` is its midnight in UTC, in milliseconds. False if the phone has no
+/// calendar.
+pub(crate) fn add_to_calendar(title: &str, day: i64) -> bool {
+    let added = with_activity(|env, activity| {
+        let title = env.new_string(title)?;
+        let arguments = [JValue::Object(&title), JValue::Long(day)];
+        Ok(env.call_method(activity, jni_str!("addToCalendar"), jni_sig!("(Ljava/lang/String;J)Z"), &arguments)?.z()?)
+    });
+    added.unwrap_or(false)
+}
+
 fn convert(method: &'static jni::strings::JNIStr, bytes: &[u8]) -> Result<Vec<u8>, Failure> {
     with_activity(|env, activity| {
         let bytes = env.byte_array_from_slice(bytes)?;
@@ -279,6 +351,22 @@ extern "system" fn Java_app_milesandmemories_Speaker_voicesReady(_env: *mut jni:
 #[unsafe(no_mangle)]
 extern "system" fn Java_app_milesandmemories_MainActivity_wordsHeard(_env: *mut jni::sys::JNIEnv, _class: jclass) {
     tell(|controller| controller.words_heard(&text(jni_str!("heard"))));
+}
+
+/// `MainActivity.filesTaken`.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_milesandmemories_MainActivity_filesTaken(_env: *mut jni::sys::JNIEnv, _class: jclass) {
+    tell(Controller::use_taken_files);
+}
+
+/// `MainActivity.unlocked`.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_milesandmemories_MainActivity_unlocked(
+    _env: *mut jni::sys::JNIEnv,
+    _class: jclass,
+    yes: jni::sys::jboolean,
+) {
+    tell(move |controller| controller.unlocked(yes));
 }
 
 fn tell(news: impl FnOnce(&Controller) + Send + 'static) {

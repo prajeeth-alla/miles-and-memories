@@ -1,6 +1,6 @@
 import { Motion, Theme } from "theme.slint";
 import { Backdrop, Edges, Button, Caption, Card, Label, Title } from "components.slint";
-import { Form, Trips } from "models.slint";
+import { Form, Journal, Trips, Wallet } from "models.slint";
 import { Chip, ChipRow, DateField, Field, FormPage } from "forms.slint";
 import { Strings } from "strings.slint";
 
@@ -49,6 +49,36 @@ export component TripCard inherits Card {
     }
 }
 
+// The way to what is kept of all trips.
+component Shelf inherits Card {
+    in property <image> icon;
+    in property <string> name;
+    in property <string> detail;
+    in property <bool> alarming;
+    callback clicked;
+    horizontal-stretch: 1;
+    min-width: 0;
+    preferred-width: 0;
+    transform-scale: touch.pressed ? 0.97 : 1;
+    animate transform-scale { duration: Theme.smooth; easing: Theme.spring; }
+    accessible-role: button;
+    accessible-label: root.name + ", " + root.detail;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea { clicked => { root.clicked(); } }
+    VerticalLayout {
+        padding: 14px;
+        spacing: 2px;
+        alignment: start;
+        HorizontalLayout {
+            alignment: start;
+            padding-bottom: 6px;
+            Image { source: root.icon; width: 26px; colorize: Theme.accent; }
+        }
+        Label { text: root.name; font-weight: 700; }
+        Caption { text: root.detail; color: root.alarming ? Theme.warn : Theme.ink-soft; }
+    }
+}
+
 export component TripsPage inherits Rectangle {
     in property <length> top-inset;
     in property <length> bottom-inset;
@@ -65,6 +95,23 @@ export component TripsPage inherits Rectangle {
             spacing: 16px;
             Title { text: @tr("Trips"); font-size: 1.7rem; }
             Caption { text: @tr("Every journey has a story."); }
+            HorizontalLayout {
+                spacing: Theme.gap;
+                Shelf {
+                    icon: @image-url("icons/document.svg");
+                    name: @tr("Documents");
+                    alarming: Wallet.alarming > 0;
+                    detail: Wallet.alarming > 0 ? @tr("{n} needs a look" | "{n} need a look" % Wallet.alarming)
+                        : Wallet.total == 0 ? @tr("Bookings, tickets, passport") : @tr("{n} kept here" | "{n} kept here" % Wallet.total);
+                    clicked => { Wallet.show(); }
+                }
+                Shelf {
+                    icon: @image-url("icons/journal.svg");
+                    name: @tr("Journal");
+                    detail: Journal.total == 0 ? @tr("Photos, places, moments") : @tr("{n} memory" | "{n} memories" % Journal.total);
+                    clicked => { Journal.show(); }
+                }
+            }
             if Trips.trips.length == 0: Card {
                 VerticalLayout {
                     padding: Theme.margin;

@@ -1,0 +1,339 @@
+// The travel journal: what people want to remember, with photos and places.
+import { Theme } from "theme.slint";
+import { Button, Caption, Card, IconButton, Label, Section, Sheet, Tile, Title } from "components.slint";
+import { FileTrouble, Form, Journal, JournalView, MemoryItem, PhotoItem, Trips, Wallet } from "models.slint";
+import { Chip, ChipRow, DateField, Field, FormPage, TextBox } from "forms.slint";
+import { OverPage } from "wallet.slint";
+import { Strings } from "strings.slint";
+
+// A photo that fills its place. Until it is there, the place is grey.
+component Photo inherits Rectangle {
+    in property <image> picture;
+    in property <bool> missing;
+    background: Theme.tile;
+    clip: true;
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.picture;
+        image-fit: cover;
+        opacity: root.picture.width > 0 ? 1 : 0;
+        animate opacity { duration: Theme.smooth; }
+    }
+    if root.missing: VerticalLayout {
+        alignment: center;
+        padding: 8px;
+        Caption { text: Strings.missing-file(); horizontal-alignment: center; }
+    }
+}
+
+component MemoryCard inherits Card {
+    in property <MemoryItem> item;
+    callback clicked;
+    clip: true;
+    transform-scale: touch.pressed ? 0.98 : 1;
+    animate transform-scale { duration: Theme.smooth; easing: Theme.spring; }
+    accessible-role: button;
+    accessible-label: root.item.title + ", " + root.item.day + ", " + root.item.place;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea { clicked => { root.clicked(); } }
+    VerticalLayout {
+        if root.item.photos > 0: Photo {
+            height: 200px;
+            picture: root.item.cover;
+            if root.item.photos > 1: Rectangle {
+                x: parent.width - self.width - 10px;
+                y: parent.height - self.height - 10px;
+                width: count.preferred-width + 20px;
+                height: 28px;
+                border-radius: 14px;
+                background: #1b1c1fb3;
+                count := Text { text: Strings.photos(root.item.photos); color: white; font-size: 0.8rem; font-weight: 600; }
+            }
+        }
+        HorizontalLayout {
+            padding: 16px;
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+                if root.item.title != "": Label { text: root.item.title; font-weight: 700; font-size: 1.08rem; }
+                if root.item.text != "": Label { text: root.item.text; max-height: 4.4rem; overflow: elide; }
+                if root.item.place != "": Caption { text: root.item.place; }
+                if root.item.trip != "" || root.item.album != "": Caption {
+                    text: root.item.trip + (root.item.trip != "" && root.item.album != "" ? " · " : "") + root.item.album;
+                }
+            }
+            if root.item.highlight: VerticalLayout {
+                alignment: start;
+                Image { source: @image-url("icons/star-full.svg"); width: 22px; colorize: #d99a00; }
+            }
+        }
+    }
+}
+
+component Memories inherits VerticalLayout {
+    spacing: 16px;
+    if Journal.total > 0: Field {
+        hint: @tr("Search in your journal");
+        text <=> Journal.query;
+        edited => { Journal.changed-filter(); }
+    }
+    if Journal.has-highlights || Journal.albums.length > 0: ChipRow {
+        Chip { text: @tr("All"); chosen: Journal.album == -1; clicked => { Journal.album = -1; Journal.changed-filter(); } }
+        if Journal.has-highlights: Chip { text: @tr("★ Highlights"); chosen: Journal.album == -2; clicked => { Journal.album = -2; Journal.changed-filter(); } }
+        for name[index] in Journal.albums: Chip { text: name; chosen: Journal.album == index; clicked => { Journal.album = index; Journal.changed-filter(); } }
+    }
+    if Journal.memories.length == 0: Card {
+        VerticalLayout {
+            padding: Theme.margin;
+            spacing: 4px;
+            Label { text: Journal.total > 0 ? @tr("Nothing like that here") : @tr("Your story starts here"); font-weight: 600; }
+            Caption { text: @tr("Write down a moment, add photos, and say where it was. Only you see it."); }
+        }
+    }
+    Button { text: @tr("Add a memory"); icon: @image-url("icons/plus.svg"); clicked => { Journal.new(); } }
+    for item in Journal.memories: VerticalLayout {
+        spacing: Theme.gap;
+        if item.leads: Section { text: item.day; }
+        MemoryCard { item: item; clicked => { Journal.view-memory(item.id); } }
+    }
+    if Journal.more: Button { quiet: true; text: @tr("Show earlier memories"); clicked => { Journal.show-more(); } }
+}
+
+component Visited inherits VerticalLayout {
+    spacing: Theme.gap;
+    if Journal.places.length == 0: Card {
+        VerticalLayout {
+            padding: Theme.margin;
+            spacing: 4px;
+            Label { text: @tr("No places yet"); font-weight: 600; }
+            Caption { text: @tr("They come from memories with a place, and from stops of your plans that you marked as done. The app doesn't follow you."); }
+        }
+    }
+    for place[index] in Journal.places: Card {
+        accessible-role: button;
+        accessible-label: place.name + ", " + place.detail;
+        accessible-action-default => { Journal.show-visit(index); }
+        TouchArea { clicked => { Journal.show-visit(index); } }
+        HorizontalLayout {
+            padding: 14px;
+            spacing: 12px;
+            Image { source: @image-url("icons/pin.svg"); width: 24px; colorize: Theme.accent; }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Label { text: place.name; font-weight: 600; }
+                if place.detail != "": Caption { text: place.detail; }
+            }
+            Image { source: @image-url("icons/forward.svg"); width: 20px; colorize: Theme.ink-soft; }
+        }
+    }
+}
+
+component Summary inherits VerticalLayout {
+    spacing: Theme.gap;
+    for row in ceil(Journal.facts.length / 2): HorizontalLayout {
+        spacing: Theme.gap;
+        for column in 2: Card {
+            // An odd number leaves the last place empty.
+            opacity: self.index < Journal.facts.length ? 1 : 0;
+            horizontal-stretch: 1;
+            min-width: 0;
+            preferred-width: 0;
+            property <int> index: row * 2 + column;
+            if self.index < Journal.facts.length: Tile {
+                width: 100%;
+                height: 100%;
+                label: Journal.facts[row * 2 + column].name;
+                value: Journal.facts[row * 2 + column].value;
+            }
+            min-height: 76px;
+        }
+    }
+    if Journal.highlights.length > 0: Section { text: @tr("Highlights"); }
+    for item in Journal.highlights: MemoryCard { item: item; clicked => { Journal.view-memory(item.id); } }
+    if Journal.highlights.length == 0: Caption { text: @tr("Memories that you mark with a star are shown here."); }
+}
+
+// The journal of all trips, or of the one that is open.
+export component JournalPart inherits VerticalLayout {
+    spacing: 16px;
+    ChipRow {
+        Chip { text: @tr("Memories"); chosen: Journal.view == JournalView.memories; clicked => { Journal.view = JournalView.memories; } }
+        Chip { text: @tr("Places"); chosen: Journal.view == JournalView.places; clicked => { Journal.view = JournalView.places; } }
+        Chip { text: @tr("Summary"); chosen: Journal.view == JournalView.summary; clicked => { Journal.view = JournalView.summary; } }
+    }
+    if Journal.view == JournalView.memories: Memories { }
+    if Journal.view == JournalView.places: Visited { }
+    if Journal.view == JournalView.summary: Summary { }
+}
+
+export component JournalPage inherits OverPage {
+    title: @tr("Journal");
+    left => { Journal.leave(); }
+    JournalPart { }
+}
+
+export component MemoryPage inherits OverPage {
+    title: Journal.memory.day;
+    left => { Journal.viewing = false; }
+    if Journal.memory.title != "": Title { text: Journal.memory.title; font-size: 1.5rem; }
+    if Journal.memory.text != "": Label { text: Journal.memory.text; }
+    for photo[index] in Journal.photos: Photo {
+        // As high as the photo is, once it is known.
+        height: photo.picture.width > 0 ? min(520px, (root.width - 2 * Theme.margin) * photo.picture.height / photo.picture.width) : 220px;
+        border-radius: Theme.radius;
+        picture: photo.picture;
+        missing: photo.missing;
+        accessible-role: button;
+        accessible-label: @tr("Photo {}", index + 1);
+        accessible-action-default => { Journal.open-photo(index); }
+        TouchArea { clicked => { if (!photo.missing) { Journal.open-photo(index); } } }
+    }
+    if Journal.memory.trip != "" || Journal.memory.album != "": Caption {
+        text: Journal.memory.trip + (Journal.memory.trip != "" && Journal.memory.album != "" ? " · " : "") + Journal.memory.album;
+    }
+    if Journal.memory.place != "": Button {
+        quiet: true;
+        text: Journal.memory.place;
+        icon: @image-url("icons/pin.svg");
+        clicked => { Journal.show-memory(); }
+    }
+    ChipRow {
+        Chip {
+            text: Journal.memory.highlight ? @tr("★ Highlight") : @tr("☆ Highlight");
+            chosen: Journal.memory.highlight;
+            clicked => { Journal.set-highlight(!Journal.memory.highlight); }
+        }
+    }
+    Button { text: @tr("Edit"); icon: @image-url("icons/edit.svg"); clicked => { Journal.edit(); } }
+    Button { quiet: true; text: @tr("Delete the memory"); icon: @image-url("icons/trash.svg"); clicked => { Journal.deleting = true; } }
+}
+
+export component MemoryDeleteSheet inherits Sheet {
+    open: Journal.deleting;
+    dismissed => { Journal.deleting = false; }
+    Title { text: @tr("Delete this memory?"); }
+    Label { text: @tr("Its copies of the photos are deleted too. The originals in your gallery stay. This can't be undone."); }
+    Button { text: @tr("Delete the memory"); clicked => { Journal.delete(); } }
+    Button { quiet: true; text: @tr("Keep it"); clicked => { Journal.deleting = false; } }
+}
+
+export component MemoryFormPage inherits FormPage {
+    title: Journal.form.id != "" ? @tr("Edit the memory") : @tr("Add a memory");
+    problem: Strings.problem(Trips.problem);
+    cancelled => { Journal.cancel(); }
+    saved => { Journal.save(); }
+
+    if Wallet.has-files: VerticalLayout {
+        spacing: 8px;
+        if Journal.form-photos.length > 0: Rectangle {
+            height: 116px;
+            Flickable {
+                x: -Theme.margin;
+                width: parent.width + 2 * Theme.margin;
+                height: 100%;
+                content-width: max(self.width, row.preferred-width);
+                content-height: self.height;
+                row := HorizontalLayout {
+                    alignment: start;
+                    padding-left: Theme.margin;
+                    padding-right: Theme.margin;
+                    spacing: 8px;
+                    for photo[index] in Journal.form-photos: Photo {
+                        width: 116px;
+                        height: 116px;
+                        border-radius: 14px;
+                        picture: photo.picture;
+                        missing: photo.missing;
+                        accessible-role: button;
+                        accessible-label: @tr("Make photo {} the first", index + 1);
+                        accessible-action-default => { Journal.first-photo(photo.id); }
+                        TouchArea { clicked => { Journal.first-photo(photo.id); } }
+                        Rectangle {
+                            x: parent.width - 40px;
+                            y: 0;
+                            width: 40px;
+                            height: 40px;
+                            accessible-role: button;
+                            accessible-label: @tr("Take photo {} off", index + 1);
+                            accessible-action-default => { Journal.remove-photo(photo.id); }
+                            Rectangle {
+                                width: 26px;
+                                height: 26px;
+                                border-radius: 13px;
+                                background: #1b1c1fb3;
+                                Image { source: @image-url("icons/close.svg"); width: 16px; colorize: white; }
+                            }
+                            TouchArea { clicked => { Journal.remove-photo(photo.id); } }
+                        }
+                    }
+                }
+            }
+        }
+        if Journal.form-photos.length > 1: Caption { text: @tr("The first photo is the cover. Tap another to put it first."); }
+        if Journal.taking: Button { quiet: true; text: @tr("Adding the photos…"); enabled: false; }
+        if !Journal.taking: Button {
+            quiet: true;
+            text: @tr("Add photos");
+            icon: @image-url("icons/photo.svg");
+            clicked => { Journal.take-photos(); }
+        }
+        if Journal.trouble != FileTrouble.none: Caption { text: Strings.file-trouble(Journal.trouble); color: Theme.warn; }
+    }
+    if !Wallet.has-files: Caption { text: @tr("Photos can't be added on this system yet."); }
+    Field { label: @tr("Title"); hint: @tr("Sunset at the fort"); text <=> Journal.form.title; }
+    TextBox { label: @tr("What happened?"); hint: @tr("Who was there, what you saw, how it felt…"); text <=> Journal.form.text; }
+    DateField { label: @tr("Day"); value <=> Journal.form.day; }
+    VerticalLayout {
+        spacing: 4px;
+        Caption { text: @tr("Where"); }
+        Rectangle {
+            height: max(Theme.touch, where.preferred-height);
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: Theme.line;
+            background: Theme.surface;
+            accessible-role: button;
+            accessible-label: @tr("Where");
+            accessible-value: Journal.form.place;
+            accessible-action-default => { Journal.find-place(); }
+            TouchArea { clicked => { Journal.find-place(); } }
+            where := HorizontalLayout {
+                padding-left: 14px;
+                spacing: 10px;
+                Image {
+                    source: Journal.form.has-place ? @image-url("icons/pin.svg") : @image-url("icons/search.svg");
+                    width: 22px;
+                    colorize: Theme.accent;
+                }
+                Label {
+                    text: Journal.form.has-place ? Journal.form.place : @tr("Find a place or an address");
+                    color: Journal.form.has-place ? Theme.ink : Theme.ink-soft;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                if Journal.form.has-place: IconButton { icon: @image-url("icons/close.svg"); label: @tr("Take the place off"); clicked => { Journal.clear-place(); } }
+            }
+        }
+    }
+    VerticalLayout {
+        spacing: 4px;
+        Caption { text: @tr("For which trip?"); }
+        ChipRow {
+            for name[index] in Wallet.trips: Chip { text: name; chosen: Journal.form.trip == index; clicked => { Journal.form.trip = index; } }
+        }
+    }
+    Field { label: @tr("Album (optional)"); hint: @tr("Beaches, Food, With friends…"); text <=> Journal.form.album; }
+    if Journal.albums.length > 0: ChipRow {
+        for name in Journal.albums: Chip { text: name; chosen: Journal.form.album == name; clicked => { Journal.form.album = Journal.form.album == name ? "" : name; } }
+    }
+    ChipRow {
+        Chip {
+            text: Journal.form.highlight ? @tr("★ Highlight") : @tr("☆ Highlight");
+            chosen: Journal.form.highlight;
+            clicked => { Journal.form.highlight = !Journal.form.highlight; }
+        }
+    }
+}

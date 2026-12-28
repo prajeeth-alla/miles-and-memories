@@ -1,0 +1,326 @@
+// The travel wallet: bookings, tickets, passports and what else someone may
+// have to show on the way.
+import { Theme } from "theme.slint";
+import { Backdrop, Button, Caption, Card, Edges, IconButton, Label, Section, Sheet, Title } from "components.slint";
+import { DocumentItem, FileItem, FileTrouble, Form, Trips, Wallet } from "models.slint";
+import { Chip, ChipRow, DateField, Field, FormPage, TextBox } from "forms.slint";
+import { KindLook } from "kinds.slint";
+import { Pill } from "explore.slint";
+import { Strings } from "strings.slint";
+
+// In the order of DocumentKind::ALL in crates/domain.
+export global Papers {
+    out property <[KindLook]> all: [
+        { name: @tr("Kind of document" => "Booking"), many: @tr("Bookings"), icon: @image-url("icons/papers/booking.svg"), color: #1d4ed8 },
+        { name: @tr("Kind of document" => "Hotel"), many: @tr("Hotels"), icon: @image-url("icons/kinds/stay.svg"), color: #7c3aed },
+        { name: @tr("Kind of document" => "Ticket"), many: @tr("Tickets"), icon: @image-url("icons/papers/ticket.svg"), color: #0369a1 },
+        { name: @tr("Kind of document" => "Passport or visa"), many: @tr("Passports & visas"), icon: @image-url("icons/papers/travel.svg"), color: #9f1239 },
+        { name: @tr("Kind of document" => "Insurance"), many: @tr("Insurance"), icon: @image-url("icons/papers/insurance.svg"), color: #047857 },
+        { name: @tr("Kind of document" => "Receipt"), many: @tr("Receipts"), icon: @image-url("icons/papers/receipt.svg"), color: #92400e },
+        { name: @tr("Kind of document" => "Emergency"), many: @tr("Emergency"), icon: @image-url("icons/papers/emergency.svg"), color: #dc2626 },
+        { name: @tr("Kind of document" => "Other"), many: @tr("Other documents"), icon: @image-url("icons/papers/other.svg"), color: #475569 },
+    ];
+}
+
+component PaperBadge inherits Rectangle {
+    in property <int> kind;
+    width: 44px;
+    height: 44px;
+    border-radius: 14px;
+    background: Papers.all[root.kind].color.with-alpha(0.12);
+    Image {
+        source: Papers.all[root.kind].icon;
+        width: 24px;
+        height: 24px;
+        colorize: Papers.all[root.kind].color;
+    }
+}
+
+component LockCard inherits Card {
+    VerticalLayout {
+        padding: Theme.margin;
+        spacing: 14px;
+        HorizontalLayout {
+            alignment: center;
+            Image { source: @image-url("icons/lock.svg"); width: 40px; colorize: Theme.accent; }
+        }
+        Label { text: @tr("Your documents are locked"); font-weight: 600; horizontal-alignment: center; }
+        Caption { text: @tr("They open with the lock of this phone: your fingerprint, pattern or PIN."); horizontal-alignment: center; }
+        Button { text: @tr("Unlock"); clicked => { Wallet.unlock(); } }
+    }
+}
+
+component FileRow inherits Card {
+    in property <FileItem> file;
+    in property <bool> removable;
+    callback clicked;
+    callback removed;
+    accessible-role: button;
+    accessible-label: root.file.name + ", " + root.file.detail;
+    accessible-action-default => { root.clicked(); }
+    TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        padding-right: 6px;
+        spacing: 12px;
+        Image { source: @image-url("icons/document.svg"); width: 24px; colorize: root.file.missing ? Theme.ink-soft : Theme.accent; }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-height: Theme.touch;
+            alignment: center;
+            Label { text: root.file.name; font-weight: 600; wrap: no-wrap; overflow: elide; }
+            Caption { text: root.file.detail; color: root.file.missing ? Theme.warn : Theme.ink-soft; }
+        }
+        if root.removable: VerticalLayout {
+            alignment: center;
+            IconButton { icon: @image-url("icons/close.svg"); label: @tr("Take “{}” off", root.file.name); clicked => { root.removed(); } }
+        }
+        if !root.removable && !root.file.missing: Image { source: @image-url("icons/forward.svg"); width: 20px; colorize: Theme.ink-soft; }
+        if !root.removable: Rectangle { width: 4px; }
+    }
+}
+
+component DocumentCard inherits Card {
+    in property <DocumentItem> item;
+    callback clicked;
+    transform-scale: touch.pressed ? 0.98 : 1;
+    animate transform-scale { duration: Theme.smooth; easing: Theme.spring; }
+    accessible-role: button;
+    accessible-label: root.item.title + ", " + Papers.all[root.item.kind].name + ", " + root.item.validity;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding: 14px;
+        spacing: 12px;
+        VerticalLayout { alignment: start; PaperBadge { kind: root.item.kind; } }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Label { text: root.item.title; font-weight: 700; }
+            Caption { text: root.item.trip; }
+            if root.item.reference != "": Label { text: root.item.reference; font-size: 0.92rem; font-weight: 600; }
+            if root.item.validity != "": Caption {
+                text: root.item.validity;
+                color: root.item.alarming ? Theme.warn : Theme.ink-soft;
+                font-weight: root.item.alarming ? 700 : 400;
+            }
+        }
+        if root.item.files > 0: HorizontalLayout {
+            spacing: 2px;
+            Image { source: @image-url("icons/document.svg"); width: 18px; colorize: Theme.ink-soft; }
+            Caption { text: root.item.files; vertical-alignment: center; }
+        }
+    }
+}
+
+// The list, for all trips or the one that is open.
+export component DocumentsView inherits VerticalLayout {
+    spacing: 16px;
+    if Wallet.locked: LockCard { }
+    if !Wallet.locked && (Wallet.kinds.length > 0 || Wallet.query != ""): Field {
+        hint: @tr("Search in your documents");
+        text <=> Wallet.query;
+        edited => { Wallet.changed-filter(); }
+    }
+    if !Wallet.locked && Wallet.kinds.length > 1: ChipRow {
+        Chip { text: @tr("All"); chosen: Wallet.kind == -1; clicked => { Wallet.kind = -1; Wallet.changed-filter(); } }
+        for kind in Wallet.kinds: Pill {
+            text: Papers.all[kind].many;
+            icon: Papers.all[kind].icon;
+            tint: Papers.all[kind].color;
+            fill: Papers.all[kind].color;
+            chosen: Wallet.kind == kind;
+            clicked => { Wallet.kind = Wallet.kind == kind ? -1 : kind; Wallet.changed-filter(); }
+        }
+    }
+    if !Wallet.locked && Wallet.documents.length == 0: Card {
+        VerticalLayout {
+            padding: Theme.margin;
+            spacing: 4px;
+            Label { text: Wallet.kinds.length > 0 || Wallet.query != "" ? @tr("Nothing like that here") : @tr("Nothing kept yet"); font-weight: 600; }
+            Caption { text: @tr("Keep bookings, tickets, your passport or the number of your insurance here. You have them without a connection."); }
+        }
+    }
+    if !Wallet.locked && Wallet.documents.length > 0: VerticalLayout {
+        spacing: Theme.gap;
+        for item in Wallet.documents: DocumentCard { item: item; clicked => { Wallet.view(item.id); } }
+    }
+    if !Wallet.locked: Button { text: @tr("Add a document"); icon: @image-url("icons/plus.svg"); clicked => { Wallet.new(); } }
+    if !Wallet.locked: Caption {
+        text: @tr("Only you see them: nobody on the trip does. The files are encrypted for this phone, so they don't move to a new one. Keep the originals.");
+    }
+    if !Wallet.locked && Wallet.lockable: HorizontalLayout {
+        alignment: start;
+        Chip {
+            text: Wallet.asks ? @tr("✓ Ask for the screen lock") : @tr("Ask for the screen lock");
+            chosen: Wallet.asks;
+            clicked => { Wallet.set-asks(!Wallet.asks); }
+        }
+    }
+    if !Wallet.locked && !Wallet.lockable && Wallet.has-files: Caption {
+        text: @tr("This phone has no screen lock, so whoever holds it can open them.");
+        color: Theme.warn;
+    }
+}
+
+component TopBar inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> back;
+    callback left;
+    height: 60px;
+    padding: 6px;
+    spacing: 4px;
+    IconButton { icon: @image-url("icons/back.svg"); label: root.back; clicked => { root.left(); } }
+    Title { text: root.title; vertical-alignment: center; horizontal-stretch: 1; wrap: no-wrap; overflow: elide; }
+    @children
+}
+
+// A page that comes in from the side, over the others.
+export component OverPage inherits Rectangle {
+    in property <string> title;
+    in property <string> back: @tr("Back");
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    callback left;
+    property <float> shown: 0;
+    init => { self.shown = 1; }
+    animate shown { duration: Theme.calm; easing: Theme.glide; }
+    x: (1 - self.shown) * self.width;
+    width: 100%;
+    height: 100%;
+    Backdrop { width: 100%; height: 100%; }
+    TouchArea { }
+    TopBar { x: 0; y: root.top-inset; width: 100%; title: root.title; back: root.back; left => { root.left(); } }
+    Flickable {
+        x: 0;
+        y: root.top-inset + 60px;
+        width: 100%;
+        height: root.height - self.y;
+        content-width: self.width;
+        content-height: content.preferred-height;
+        content := VerticalLayout {
+            width: parent.width;
+            alignment: start;
+            padding: Theme.margin;
+            padding-top: 4px;
+            padding-bottom: root.bottom-inset + Theme.margin;
+            spacing: 16px;
+            @children
+        }
+    }
+    Edges { width: 100%; height: 100%; bottom-inset: root.bottom-inset; top-inset: -10px; }
+}
+
+export component WalletPage inherits OverPage {
+    title: @tr("Documents");
+    left => { Wallet.leave(); }
+    DocumentsView { }
+}
+
+// Over everything of a document that could be open.
+export component WalletLockPage inherits OverPage {
+    title: @tr("Documents");
+    left => { Wallet.leave(); }
+    LockCard { }
+}
+
+export component DocumentPage inherits OverPage {
+    title: Papers.all[Wallet.document.kind].name;
+    left => { Wallet.viewing = false; }
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout { alignment: start; PaperBadge { kind: Wallet.document.kind; } }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Title { text: Wallet.document.title; font-size: 1.5rem; }
+            Caption { text: Wallet.document.trip; }
+        }
+    }
+    if Wallet.document.reference != "": Card {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 2px;
+            Caption { text: @tr("Reference"); }
+            // Large, to read it out at a counter.
+            Label { text: Wallet.document.reference; font-size: 1.6rem; font-weight: 700; wrap: char-wrap; }
+        }
+    }
+    if Wallet.document.validity != "": Card {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            Label { text: Wallet.document.validity; font-weight: 600; color: Wallet.document.alarming ? Theme.warn : Theme.ink; }
+            if Wallet.has-files: Button {
+                quiet: true;
+                text: @tr("Add to calendar");
+                icon: @image-url("icons/calendar.svg");
+                clicked => { Wallet.remind(); }
+            }
+            if Wallet.no-calendar: Caption { text: @tr("This phone has no calendar app."); }
+        }
+    }
+    if Wallet.files.length > 0: Section { text: @tr("Files"); }
+    for file[index] in Wallet.files: FileRow { file: file; clicked => { if (!file.missing) { Wallet.open-file(index); } } }
+    if Wallet.document.notes != "": Section { text: @tr("Notes"); }
+    if Wallet.document.notes != "": Label { text: Wallet.document.notes; }
+    Button { text: @tr("Edit"); icon: @image-url("icons/edit.svg"); clicked => { Wallet.edit(); } }
+    Button { quiet: true; text: @tr("Delete the document"); icon: @image-url("icons/trash.svg"); clicked => { Wallet.deleting = true; } }
+}
+
+export component DocumentDeleteSheet inherits Sheet {
+    open: Wallet.deleting;
+    dismissed => { Wallet.deleting = false; }
+    Title { text: @tr("Delete “{}”?", Wallet.document.title); }
+    Label { text: @tr("Its files are deleted from this phone too. This can't be undone."); }
+    Button { text: @tr("Delete the document"); clicked => { Wallet.delete(); } }
+    Button { quiet: true; text: @tr("Keep it"); clicked => { Wallet.deleting = false; } }
+}
+
+export component DocumentFormPage inherits FormPage {
+    title: Wallet.form.id != "" ? @tr("Edit the document") : @tr("Add a document");
+    problem: Strings.problem(Trips.problem);
+    cancelled => { Wallet.cancel(); }
+    saved => { Wallet.save(); }
+
+    ChipRow {
+        for look[kind] in Papers.all: Pill {
+            text: look.name;
+            icon: look.icon;
+            tint: look.color;
+            fill: look.color;
+            chosen: Wallet.form.kind == kind;
+            clicked => { Wallet.form.kind = kind; }
+        }
+    }
+    Field { label: @tr("Name"); hint: @tr("Night train to Goa"); text <=> Wallet.form.title; }
+    Field { label: @tr("Booking code or number (optional)"); text <=> Wallet.form.reference; }
+    if Wallet.has-files: VerticalLayout {
+        spacing: 8px;
+        Caption { text: @tr("Files"); }
+        for file in Wallet.form-files: FileRow { file: file; removable: true; removed => { Wallet.remove-file(file.id); } }
+        if Wallet.taking: Button { quiet: true; text: @tr("Encrypting…"); enabled: false; }
+        if !Wallet.taking: Button {
+            quiet: true;
+            text: @tr("Add a picture or a PDF");
+            icon: @image-url("icons/plus.svg");
+            clicked => { Wallet.take-files(); }
+        }
+        if Wallet.trouble != FileTrouble.none: Caption { text: Strings.file-trouble(Wallet.trouble); color: Theme.warn; }
+    }
+    if !Wallet.has-files: Caption { text: @tr("Files can't be added on this system yet."); }
+    ChipRow {
+        Chip { text: @tr("It expires"); chosen: Wallet.form.has-expiry; clicked => { Wallet.form.has-expiry = !Wallet.form.has-expiry; } }
+    }
+    if Wallet.form.has-expiry: DateField { label: @tr("Last day it is good"); value <=> Wallet.form.expires; }
+    VerticalLayout {
+        spacing: 4px;
+        Caption { text: @tr("For which trip?"); }
+        ChipRow {
+            for name[index] in Wallet.trips: Chip { text: name; chosen: Wallet.form.trip == index; clicked => { Wallet.form.trip = index; } }
+        }
+    }
+    TextBox { label: @tr("Notes"); hint: @tr("Seat, gate, phone numbers…"); text <=> Wallet.form.notes; }
+}

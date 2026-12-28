@@ -8,11 +8,15 @@ import { TripFormPage, TripsPage } from "trips.slint";
 import { ActivityFormPage, TripChoice } from "plan.slint";
 import { VoiceSheet } from "guide.slint";
 import { SearchPage } from "explore.slint";
-import { ExpenseFormPage, MemberFormPage, PaymentFormPage, TripPage } from "trip.slint";
+import { ExpenseFormPage, MemberFormPage, PaymentFormPage, TripPage, TripTab } from "trip.slint";
+import { DocumentDeleteSheet, DocumentFormPage, DocumentPage, WalletLockPage, WalletPage } from "wallet.slint";
+import { JournalPage, MemoryDeleteSheet, MemoryFormPage, MemoryPage } from "journal.slint";
+import { ViewerPage } from "viewer.slint";
 import { CodePage, EmailPage } from "account.slint";
 import { Button, Glass, Label, Sheet, Title } from "components.slint";
 import {
     Accounts, AccountProblem, AccountStep, Explore, ExploreTrouble, Guiding, StepItem, TurnKind, VoiceItem, Grouping, KindCount, LocationTrouble, MapType, Panel, PlaceForm, PlaceGroup, Places, Scope, SearchFor, SpotItem, TravelMode, ActivityItem, BalanceItem, BudgetItem, DayItem, ExpenseItem, Form, MemberItem, PaymentItem, PersonRow, PlaceItem,
+    DocumentForm, DocumentItem, FactItem, FileItem, FileTrouble, Journal, JournalView, MemoryForm, MemoryItem, PhotoItem, Viewer, VisitItem, Wallet,
     PointerPhase, Problem, RegionItem, SplitKind, TransferItem, TripItem, Trips
 } from "models.slint";
 
@@ -20,6 +24,7 @@ import { Strings } from "strings.slint";
 
 export {
     Accounts, AccountProblem, AccountStep, Explore, ExploreTrouble, Guiding, StepItem, TurnKind, VoiceItem, Grouping, KindCount, LocationTrouble, MapType, Panel, PlaceForm, PlaceGroup, Places, Scope, SearchFor, SpotItem, TravelMode, Digits, KindLook, Kinds, Motion, ActivityItem, BalanceItem, BudgetItem, DayItem, ExpenseItem, Form, MemberItem, PaymentItem, PersonRow, PlaceItem,
+    DocumentForm, DocumentItem, FactItem, FileItem, FileTrouble, Journal, JournalView, MemoryForm, MemoryItem, PhotoItem, Viewer, VisitItem, Wallet,
     PointerPhase, Problem, RegionItem, SplitKind, Strings, TransferItem, TripItem, Trips
 }
 
@@ -122,6 +127,26 @@ export component App inherits Window {
             Explore.searching = false;
         } else if (Places.form-open) {
             Places.form-open = false;
+        } else if (root.hidden-behind-lock) {
+            Wallet.leave();
+        } else if (Viewer.open) {
+            Viewer.close();
+        } else if (Trips.form == Form.document) {
+            Wallet.cancel();
+        } else if (Trips.form == Form.memory) {
+            Journal.cancel();
+        } else if (Wallet.deleting) {
+            Wallet.deleting = false;
+        } else if (Journal.deleting) {
+            Journal.deleting = false;
+        } else if (Wallet.viewing) {
+            Wallet.viewing = false;
+        } else if (Journal.viewing) {
+            Journal.viewing = false;
+        } else if (Wallet.open) {
+            Wallet.leave();
+        } else if (Journal.open) {
+            Journal.leave();
         } else if (Trips.form == Form.activity) {
             Trips.cancel-activity();
         } else if (Trips.form != Form.none) {
@@ -135,6 +160,8 @@ export component App inherits Window {
         } else if (Accounts.step != AccountStep.none) {
             Accounts.step = Accounts.step == AccountStep.code ? AccountStep.email : AccountStep.none;
             Accounts.problem = AccountProblem.none;
+        } else if (Explore.choosing-mode) {
+            Explore.choosing-mode = false;
         } else if (Explore.choosing-map) {
             Explore.choosing-map = false;
         } else if (root.location-trouble != LocationTrouble.none) {
@@ -158,6 +185,11 @@ export component App inherits Window {
     changed form => {
         if (self.form == Form.none) { keys.focus(); }
     }
+    // Something of a document over the page, which only its owner may see.
+    property <bool> paper-open: Wallet.open || Wallet.viewing || Trips.form == Form.document || (Viewer.open && Viewer.of-documents);
+    property <bool> hidden-behind-lock: Wallet.locked && root.paper-open;
+    property <bool> papers-seen: root.paper-open || (Trips.open && trip-page.tab == TripTab.documents);
+    changed papers-seen => { Wallet.seen(self.papers-seen); }
     property <AccountStep> account-step: Accounts.step;
     changed account-step => {
         if (self.account-step == AccountStep.none || self.account-step == AccountStep.deleting) { keys.focus(); }
@@ -180,7 +212,7 @@ export component App inherits Window {
     property <length> nav-height: Theme.nav + root.safe-area-insets.bottom;
 
     // The navigation makes room for what is open on the map.
-    property <float> nav-shown: root.page == Page.map && (Explore.panel != Panel.none || Explore.searching || Explore.choosing-map || Guiding.choosing-voice || Trips.choosing || root.downloads-open || root.location-trouble != LocationTrouble.none) ? 0 : 1;
+    property <float> nav-shown: root.page == Page.map && (Explore.panel != Panel.none || Explore.searching || Explore.choosing-mode || Explore.choosing-map || Guiding.choosing-voice || Trips.choosing || root.downloads-open || root.location-trouble != LocationTrouble.none) ? 0 : 1;
     animate nav-shown { duration: Theme.calm; easing: Theme.glide; }
     property <length> form-inset: max(root.keyboard, root.safe-area-insets.bottom);
 
@@ -352,6 +384,12 @@ export component App inherits Window {
         if Trips.form == Form.expense: ExpenseFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
         if Trips.form == Form.member: MemberFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
         if Trips.form == Form.payment: PaymentFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
+        if Wallet.open && !Wallet.locked: WalletPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
+        if Wallet.viewing && !Wallet.locked: DocumentPage { top-inset: root.safe-area-insets.top; bottom-inset: root.safe-area-insets.bottom; }
+        if Trips.form == Form.document && !Wallet.locked: DocumentFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
+        if Journal.open: JournalPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
+        if Journal.viewing: MemoryPage { top-inset: root.safe-area-insets.top; bottom-inset: root.safe-area-insets.bottom; }
+        if Trips.form == Form.memory: MemoryFormPage { top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
         TripChoice { width: 100%; height: 100%; top-inset: root.safe-area-insets.top; bottom-inset: root.safe-area-insets.bottom + Theme.margin; }
         // Over the map, and over the form that asks for a place.
         SearchPage { width: 100%; height: 100%; top-inset: root.safe-area-insets.top; bottom-inset: root.form-inset; }
@@ -370,6 +408,10 @@ export component App inherits Window {
             Button { text: @tr("Delete the account"); enabled: !Accounts.busy; clicked => { Accounts.delete-account(); } }
             Button { quiet: true; text: @tr("Keep it"); clicked => { Accounts.step = AccountStep.none; } }
         }
+        DocumentDeleteSheet { width: 100%; height: 100%; top-inset: root.safe-area-insets.top; bottom-inset: root.safe-area-insets.bottom + Theme.margin; }
+        MemoryDeleteSheet { width: 100%; height: 100%; top-inset: root.safe-area-insets.top; bottom-inset: root.safe-area-insets.bottom + Theme.margin; }
+        if Viewer.open: ViewerPage { width: 100%; height: 100%; top-inset: root.safe-area-insets.top; bottom-inset: root.safe-area-insets.bottom; }
+        if root.hidden-behind-lock: WalletLockPage { top-inset: root.safe-area-insets.top; bottom-inset: root.safe-area-insets.bottom; }
         VoiceSheet { width: 100%; height: 100%; top-inset: root.safe-area-insets.top; bottom-inset: root.safe-area-insets.bottom + Theme.margin; }
         PickerSheet { width: 100%; height: 100%; top-inset: root.safe-area-insets.top; bottom-inset: root.safe-area-insets.bottom + Theme.margin; }
     }

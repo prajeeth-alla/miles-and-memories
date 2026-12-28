@@ -9,5 +9,8 @@
     <device-transfer>
         <include domain="file" path="miles-and-memories.db" />
         <include domain="file" path="miles-and-memories.db-wal" />
+        <!-- The cloud has too little room for them. The files of documents
+             can't be read elsewhere: their key never leaves this phone. -->
+        <include domain="file" path="photos/" />
     </device-transfer>
 </data-extraction-rules>

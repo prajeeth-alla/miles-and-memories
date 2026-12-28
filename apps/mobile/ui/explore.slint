@@ -1,7 +1,7 @@
 // What floats over the map: the search, the card of a place, and the way
 // between two.
 import { Motion, Theme } from "theme.slint";
-import { Button, Caption, Glass, IconButton, Label, Tile } from "components.slint";
+import { Button, Caption, Glass, IconButton, Label, Sheet, Tile, Title } from "components.slint";
 import { Explore, Guiding, ExploreTrouble, Panel, Scope, SearchFor, SpotItem, TravelMode } from "models.slint";
 import { Kinds, KindBadge } from "kinds.slint";
 import { Strings } from "strings.slint";
@@ -232,7 +232,7 @@ export component SearchPage inherits Rectangle {
                 if input.text == "": Caption {
                     x: 0;
                     text: Explore.search-for == SearchFor.start ? @tr("Choose where to start")
-                        : Explore.search-for == SearchFor.end ? @tr("Choose where to go") : Explore.search-for == SearchFor.stop ? @tr("Place for your plan") : @tr("Place or address");
+                        : Explore.search-for == SearchFor.end ? @tr("Choose where to go") : Explore.search-for == SearchFor.stop ? @tr("Place for your plan") : Explore.search-for == SearchFor.memory ? @tr("Where was it?") : @tr("Place or address");
                     font-size: 1rem;
                     vertical-alignment: center;
                 }
@@ -445,7 +445,7 @@ export component PlaceDrawer inherits Drawer {
                 horizontal-stretch: 1;
                 text: @tr("Start");
                 icon: @image-url("icons/start.svg");
-                clicked => { Guiding.start-there(); }
+                clicked => { Explore.choosing-mode = true; }
             }
             Button {
                 horizontal-stretch: 1;
@@ -685,7 +685,8 @@ component ModeButton inherits Rectangle {
     in property <string> text;
     in property <string> label: root.text;
     in property <image> icon;
-    property <bool> chosen: Explore.mode == root.mode;
+    callback picked(TravelMode);
+    property <bool> chosen: Explore.mode-chosen && Explore.mode == root.mode;
     horizontal-stretch: 1;
     // The same width for all, whatever the word.
     preferred-width: 0px;
@@ -699,7 +700,7 @@ component ModeButton inherits Rectangle {
     accessible-label: root.label;
     accessible-checkable: true;
     accessible-checked: root.chosen;
-    accessible-action-default => { Explore.set-mode(root.mode); }
+    accessible-action-default => { root.picked(root.mode); }
     content := VerticalLayout {
         padding-top: 7px;
         padding-bottom: 7px;
@@ -713,7 +714,31 @@ component ModeButton inherits Rectangle {
             horizontal-alignment: center;
         }
     }
-    TouchArea { clicked => { Explore.set-mode(root.mode); } }
+    TouchArea { clicked => { root.picked(root.mode); } }
+}
+
+component Modes inherits HorizontalLayout {
+    callback picked(TravelMode);
+    spacing: 8px;
+    ModeButton { mode: TravelMode.drive; text: @tr("Drive"); icon: @image-url("icons/car.svg"); picked(mode) => { root.picked(mode); } }
+    ModeButton { mode: TravelMode.motorbike; text: @tr("Bike"); label: @tr("Motorbike"); icon: @image-url("icons/motorbike.svg"); picked(mode) => { root.picked(mode); } }
+    ModeButton { mode: TravelMode.cycle; text: @tr("Cycle"); icon: @image-url("icons/cycle.svg"); picked(mode) => { root.picked(mode); } }
+    ModeButton { mode: TravelMode.walk; text: @tr("Walk"); icon: @image-url("icons/walk.svg"); picked(mode) => { root.picked(mode); } }
+}
+
+// Before the guidance starts from the card of a place.
+export component ModeSheet inherits Sheet {
+    open: Explore.choosing-mode;
+    dismissed => { Explore.choosing-mode = false; }
+    Title { text: @tr("How are you going?"); }
+    Caption { text: @tr("Tap one to start. The way and the time depend on it."); }
+    Modes {
+        picked(mode) => {
+            Explore.choosing-mode = false;
+            Explore.set-mode(mode);
+            Guiding.start-there();
+        }
+    }
 }
 
 export component RouteDrawer inherits Drawer {
@@ -725,13 +750,8 @@ export component RouteDrawer inherits Drawer {
     content := VerticalLayout {
         padding: 16px;
         spacing: 12px;
-        HorizontalLayout {
-            spacing: 8px;
-            ModeButton { mode: TravelMode.drive; text: @tr("Drive"); icon: @image-url("icons/car.svg"); }
-            ModeButton { mode: TravelMode.motorbike; text: @tr("Bike"); label: @tr("Motorbike"); icon: @image-url("icons/motorbike.svg"); }
-            ModeButton { mode: TravelMode.cycle; text: @tr("Cycle"); icon: @image-url("icons/cycle.svg"); }
-            ModeButton { mode: TravelMode.walk; text: @tr("Walk"); icon: @image-url("icons/walk.svg"); }
-        }
+        if !Explore.mode-chosen: Label { text: @tr("How are you going?"); font-weight: 700; }
+        Modes { picked(mode) => { Explore.set-mode(mode); } }
         HorizontalLayout {
             spacing: 8px;
             Tile { label: @tr("By road"); value: Explore.distance != "" ? Explore.distance : Explore.routing ? "…" : "–"; strong: true; }
@@ -744,7 +764,7 @@ export component RouteDrawer inherits Drawer {
                 horizontal-stretch: 2;
                 text: @tr("Start");
                 icon: @image-url("icons/start.svg");
-                enabled: Explore.end != "" && !Explore.routing && Explore.route-trouble != ExploreTrouble.no-route;
+                enabled: Explore.mode-chosen && Explore.end != "" && !Explore.routing && Explore.route-trouble != ExploreTrouble.no-route;
                 clicked => { Guiding.start(); }
             }
             Button {

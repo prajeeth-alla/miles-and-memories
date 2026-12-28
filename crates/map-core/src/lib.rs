@@ -11,7 +11,7 @@ mod style;
 
 pub use engine::{
     DrawnRoute, Follow, Frame, FrameTimings, HEADING_IMAGE, Label, Location, MapConfig, MapEngine, MapNotice, Margins,
-    Marker, MarkerImage, Pinch, Pointer, PointerAction, Tap,
+    Marker, MarkerImage, Passed, Pinch, Pointer, PointerAction, Tap,
 };
 pub use region::{DownloadLimits, RegionError, RegionEstimate, RegionPlan, RegionProgress, SavedRegion};
 pub use style::{Ground, MapStyle, TileSource};

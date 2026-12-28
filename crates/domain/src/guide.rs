@@ -28,6 +28,8 @@ pub struct Guide {
     /// How far along each step is.
     steps: Vec<f64>,
     at: f64,
+    /// How far along they are shown.
+    shown: f64,
     /// The step that is ahead.
     next: usize,
     said: Said,
@@ -112,6 +114,7 @@ impl Guide {
             along,
             steps,
             at: 0.0,
+            shown: 0.0,
             next: 1,
             said: Said::Nothing,
             strays: 0,
@@ -123,6 +126,16 @@ impl Guide {
     #[must_use]
     pub fn steps(&self) -> &[Step] {
         &self.route.steps
+    }
+
+    /// The route from its start to where they are shown on it.
+    #[must_use]
+    pub fn passed(&self) -> Vec<Coordinate> {
+        if self.shown <= 0.0 {
+            return Vec::new();
+        }
+        let whole = self.along.partition_point(|along| *along < self.shown);
+        self.route.line[..whole].iter().copied().chain([self.place(self.shown)]).collect()
     }
 
     /// Takes a new position. `speed` is in metres a second, if it is known.
@@ -251,13 +264,15 @@ impl Guide {
 
     /// Where to show someone. The map takes a second to get there, so who
     /// drives is shown where they will be by then.
-    fn shown(&self, at: Coordinate, away: f64, reach: f64, speed: Option<f64>) -> (Coordinate, f64) {
+    fn shown(&mut self, at: Coordinate, away: f64, reach: f64, speed: Option<f64>) -> (Coordinate, f64) {
         if self.mode != TravelMode::Walk {
             // Nothing at a walking pace, which phones report of someone who stands.
             let speed = speed.filter(|speed| speed.is_finite()).unwrap_or(0.0).min(40.0);
             let ahead = speed * ((speed - 2.0) / 3.0).clamp(0.0, 1.0);
-            return self.point((self.at + ahead).min(self.length()));
+            self.shown = (self.at + ahead).min(self.length());
+            return self.point(self.shown);
         }
+        self.shown = self.at;
         let (on_route, heading) = self.point(self.at);
         // Someone on foot may be in a yard or a park. The further from the
         // route, the more they are where the phone says.
@@ -397,6 +412,21 @@ mod tests {
         assert!(shown(114.0, 0.0).metres_to(at(0.0, 114.0)) < 0.5);
         let mut guide = Guide::new(route(), TravelMode::Walk).unwrap();
         assert!(guide.update(at(0.0, 100.0), 5.0, Some(3.0)).on_route.metres_to(at(0.0, 100.0)) < 0.5);
+    }
+
+    #[test]
+    fn the_way_behind_ends_where_they_are_shown() {
+        let mut guide = Guide::new(route(), TravelMode::Drive).unwrap();
+        assert!(guide.passed().is_empty());
+        let shown = guide.update(at(3.0, 500.0), 5.0, Some(14.0)).on_route;
+        assert_eq!(guide.passed(), [at(0.0, 0.0), shown]);
+        let shown = guide.update(at(50.0, 1200.0), 5.0, None).on_route;
+        assert_eq!(guide.passed(), [at(0.0, 0.0), at(0.0, 1000.0), at(50.0, 1000.0), shown]);
+        // Away from the route it stays as it was.
+        guide.update(at(900.0, 1200.0), 5.0, None);
+        assert_eq!(guide.passed().last(), Some(&shown));
+        guide.update(at(50.0, 2000.0), 5.0, None);
+        assert_eq!(guide.passed(), route().line);
     }
 
     #[test]

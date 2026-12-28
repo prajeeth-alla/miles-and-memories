@@ -1,0 +1,120 @@
+import { Theme } from "theme.slint";
+import { Viewer } from "models.slint";
+
+component DarkButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked;
+    width: Theme.touch;
+    height: Theme.touch;
+    border-radius: self.width / 2;
+    background: touch.pressed ? #ffffff40 : #1b1c1f99;
+    opacity: root.enabled ? 1 : 0.35;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { touch.clicked(); }
+    Image { source: root.icon; width: 24px; height: 24px; colorize: white; }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+// Its own ground keeps it readable over a white page.
+component DarkLabel inherits Rectangle {
+    in property <string> text;
+    min-width: 0;
+    preferred-width: label.preferred-width + 24px;
+    max-width: self.preferred-width;
+    border-radius: self.height / 2;
+    background: #1b1c1f99;
+    visible: root.text != "";
+    label := Text {
+        x: 12px;
+        width: parent.width - 24px;
+        text: root.text;
+        color: white;
+        font-size: 0.95rem;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// One photo or page on the whole screen, as large as someone wants it.
+export component ViewerPage inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    background: #101113;
+    TouchArea { }
+    property <float> zoom: 1;
+    property <int> page: Viewer.page;
+    changed page => { root.zoom = 1; }
+    // The picture's size when all of it is on the screen.
+    property <float> fit: Viewer.picture.width > 0 ? min(root.width / 1px / Viewer.picture.width, root.height / 1px / Viewer.picture.height) : 1;
+
+    // Keeps what is under this point where it is.
+    function zoom-to(level: float, x: length, y: length) {
+        let new = clamp(level, 1, 6);
+        let ratio = new / root.zoom;
+        let left = (view.content-x - x) * ratio + x;
+        let top = (view.content-y - y) * ratio + y;
+        root.zoom = new;
+        view.content-x = clamp(left, view.width - view.width * new, 0px);
+        view.content-y = clamp(top, view.height - view.height * new, 0px);
+    }
+
+    pinch := ScaleRotateGestureHandler {
+        property <float> before: 1;
+        started => { self.before = root.zoom; }
+        updated => { root.zoom-to(self.before * self.scale, self.center.x, self.center.y); }
+        view := Flickable {
+            width: 100%;
+            height: 100%;
+            content-width: self.width * root.zoom;
+            content-height: self.height * root.zoom;
+            touch := TouchArea {
+                double-clicked => {
+                    root.zoom-to(root.zoom > 1 ? 1 : 2.5, self.mouse-x + view.content-x, self.mouse-y + view.content-y);
+                }
+                Image {
+                    width: Viewer.picture.width * root.fit * root.zoom * 1px;
+                    height: Viewer.picture.height * root.fit * root.zoom * 1px;
+                    source: Viewer.picture;
+                    image-fit: fill;
+                    image-rendering: smooth;
+                    accessible-role: image;
+                    accessible-label: Viewer.title;
+                }
+            }
+        }
+    }
+    if Viewer.loading || Viewer.failed: Text {
+        text: Viewer.failed ? @tr("This can't be shown.") : @tr("Opening…");
+        color: white;
+        font-size: 1rem;
+    }
+
+    HorizontalLayout {
+        x: 8px;
+        y: root.top-inset + 6px;
+        width: parent.width - 16px;
+        height: Theme.touch;
+        spacing: 8px;
+        DarkButton { icon: @image-url("icons/close.svg"); label: @tr("Close"); clicked => { Viewer.close(); } }
+        DarkLabel { text: Viewer.title; }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    HorizontalLayout {
+        x: 8px;
+        y: root.height - root.bottom-inset - self.height - 12px;
+        width: parent.width - 16px;
+        height: Theme.touch;
+        spacing: 8px;
+        DarkButton { icon: @image-url("icons/minus.svg"); label: @tr("Smaller"); enabled: root.zoom > 1; clicked => { root.zoom-to(root.zoom / 1.6, root.width / 2, root.height / 2); } }
+        DarkButton { icon: @image-url("icons/plus.svg"); label: @tr("Larger"); enabled: root.zoom < 6; clicked => { root.zoom-to(root.zoom * 1.6, root.width / 2, root.height / 2); } }
+        Rectangle { horizontal-stretch: 1; }
+        if Viewer.pages > 1: DarkButton { icon: @image-url("icons/back.svg"); label: @tr("The one before"); enabled: Viewer.page > 0; clicked => { Viewer.turn(-1); } }
+        if Viewer.pages > 1: DarkLabel { text: @tr("{0} of {1}", Viewer.page + 1, Viewer.pages); }
+        if Viewer.pages > 1: DarkButton { icon: @image-url("icons/forward.svg"); label: @tr("The next one"); enabled: Viewer.page < Viewer.pages - 1; clicked => { Viewer.turn(1); } }
+    }
+}

@@ -44,6 +44,7 @@ impl From<TripError> for Refusal {
             TripError::Amount => Problem::Amount,
             TripError::Times => Problem::Times,
             TripError::OutsideTrip => Problem::OutsideTrip,
+            TripError::Nothing => Problem::Nothing,
         })
     }
 }
@@ -145,12 +146,17 @@ impl Controller {
         self.trip.set(Some(id.parse()?));
         let day = self.first_day();
         self.with_ui(|ui| ui.global::<Trips>().set_day(day));
+        self.forget_filters();
         self.refresh_trips()
     }
 
     pub(crate) fn close_trip(&self) {
         self.trip.set(None);
         self.with_ui(|ui| ui.global::<Trips>().set_open(false));
+        // They show those of all trips again.
+        self.forget_filters();
+        self.report(self.refresh_wallet());
+        self.report(self.refresh_journal());
     }
 
     pub(crate) fn new_trip(&self) -> Result<(), Failure> {
@@ -480,6 +486,8 @@ impl Controller {
             }
             None => trips.set_open(false),
         }
+        self.refresh_wallet()?;
+        self.refresh_journal()?;
         self.refresh_map_day()
     }
 
@@ -732,7 +740,7 @@ pub(crate) fn short_date(day: Date, strings: &Strings<'_>) -> SharedString {
     strings.invoke_short_date(day.day().into(), day.month().into())
 }
 
-fn long_date(day: Date, strings: &Strings<'_>) -> SharedString {
+pub(crate) fn long_date(day: Date, strings: &Strings<'_>) -> SharedString {
     strings.invoke_date(day.day().into(), day.month().into(), day.year().into())
 }
 

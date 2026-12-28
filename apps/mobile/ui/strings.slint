@@ -1,6 +1,6 @@
 // Every text that Rust shows. Slint translates @tr() in .slint files only, so
 // Rust asks here instead of writing words of its own.
-import { AccountProblem, ExploreTrouble, MapType, Problem, TurnKind } from "models.slint";
+import { AccountProblem, ExploreTrouble, FileTrouble, MapType, Problem, TurnKind } from "models.slint";
 
 export global Strings {
     public pure function region-name(number: int) -> string { @tr("Map area {}", number) }
@@ -129,15 +129,52 @@ export global Strings {
         : ""
     }
 
+    // MARK: Documents
+
+    public pure function no-trip() -> string { @tr("No trip") }
+    public pure function every-trip() -> string { @tr("For every trip") }
+    public pure function good-until(date: string) -> string { @tr("Good until {}", date) }
+    public pure function ends-in(days: int, date: string) -> string {
+        days == 0 ? @tr("Today is its last day") : @tr("Ends in {n} day, on {0}" | "Ends in {n} days, on {0}" % days, date)
+    }
+    public pure function ends-before-the-trip(date: string) -> string { @tr("Ends on {}, before the trip does", date) }
+    public pure function expired(date: string) -> string { @tr("Expired on {}", date) }
+    public pure function reminder(title: string, date: string) -> string { @tr("{0} expires on {1}", title, date) }
+    public pure function open-documents() -> string { @tr("Open your documents") }
+    public pure function file(kind: string, size: string) -> string { @tr("{0} · {1}", kind, size) }
+    public pure function pdf() -> string { @tr("PDF") }
+    public pure function picture() -> string { @tr("Picture") }
+    public pure function kilobytes(count: int) -> string { @tr("{} KB", count) }
+    public pure function megabytes(count: string) -> string { @tr("{} MB", count) }
+    public pure function missing-file() -> string { @tr("Not on this phone") }
+    public pure function file-trouble(trouble: FileTrouble) -> string {
+        trouble == FileTrouble.not-shown ? @tr("This file can't be shown here. The app keeps pictures, and PDF files without a password.")
+        : trouble == FileTrouble.too-large ? @tr("This file is too large. A document can have up to 30 MB.")
+        : trouble == FileTrouble.failed ? @tr("This file couldn't be read. Try another copy of it.")
+        : ""
+    }
+
+    // MARK: Journal
+
+    public pure function on-day(day: string, place: string) -> string { place == "" ? day : @tr("{0} · {1}", day, place) }
+    public pure function photos(count: int) -> string { @tr("{n} photo" | "{n} photos" % count) }
+    out property <[string]> facts: [
+        @tr("Trips"), @tr("Days away"), @tr("Places"), @tr("Memories"), @tr("Photos"), @tr("Place to place, straight"),
+        @tr("Spent"),
+    ];
+
     // MARK: Backup
+
 
     public pure function backup-saved() -> string { @tr("The backup file is saved.") }
     public pure function backup-failed() -> string { @tr("The backup couldn't be saved. Try another place for the file.") }
-    public pure function restored(trips: int, places: int) -> string {
-        @tr("trips, places" => "Added {0} and {1}.",
-            @tr("{n} trip" | "{n} trips" % trips), @tr("{n} place" | "{n} places" % places))
+    public pure function restored(trips: int, places: int, documents: int, memories: int, photos: int) -> string {
+        @tr("trips, places, documents, memories, photos" => "Added {0}, {1}, {2}, {3} and {4}.",
+            @tr("{n} trip" | "{n} trips" % trips), @tr("{n} place" | "{n} places" % places),
+            @tr("{n} document" | "{n} documents" % documents), @tr("{n} memory" | "{n} memories" % memories),
+            root.photos(photos))
     }
-    public pure function nothing-to-restore() -> string { @tr("All trips and places in this file are here already.") }
+    public pure function nothing-to-restore() -> string { @tr("All that is in this file is here already.") }
     public pure function not-a-backup() -> string { @tr("This file isn't a complete backup of this app. Nothing was changed.") }
     public pure function backup-too-new() -> string { @tr("A newer version of the app made this file. Update the app first.") }
     public pure function restore-failed() -> string { @tr("The file couldn't be restored. Nothing was changed.") }
@@ -251,6 +288,8 @@ export global Strings {
         : problem == Problem.percent ? @tr("The percentages don't add up to 100.")
         : problem == Problem.payers ? @tr("What the payers paid doesn't add up to the total.")
         : problem == Problem.same-person ? @tr("Choose two different people.")
+        : problem == Problem.nothing ? @tr("Write something, or add a photo.")
+        : problem == Problem.waiting ? @tr("The files are still on their way in. Try again in a moment.")
         : problem == Problem.failed ? @tr("This couldn't be saved. Nothing was changed.")
         : ""
     }

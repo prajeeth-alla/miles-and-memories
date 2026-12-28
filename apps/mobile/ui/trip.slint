@@ -2,10 +2,12 @@ import { Theme } from "theme.slint";
 import { Backdrop, Edges, Button, Caption, Card, IconButton, Label, ProgressBar, Section, Sheet, Title } from "components.slint";
 import { Form, SplitKind, Trips } from "models.slint";
 import { PlanTab } from "plan.slint";
+import { DocumentsView } from "wallet.slint";
+import { JournalPart } from "journal.slint";
 import { Chip, ChipRow, DateField, Field, FormPage, TimeField } from "forms.slint";
 import { Strings } from "strings.slint";
 
-enum Tab { plan, expenses, balances, people }
+export enum TripTab { plan, expenses, balances, people, documents, journal }
 
 component ExpensesTab inherits VerticalLayout {
     in-out property <bool> history;
@@ -174,9 +176,9 @@ export component TripPage inherits Rectangle {
     in property <length> top-inset;
     in property <length> bottom-inset;
     in-out property <bool> deleting;
-    property <Tab> tab;
+    in-out property <TripTab> tab;
     property <string> id: Trips.trip.id;
-    changed id => { self.tab = Tab.plan; }
+    changed id => { self.tab = TripTab.plan; }
 
     Backdrop { width: 100%; height: 100%; }
     TouchArea { }
@@ -210,10 +212,12 @@ export component TripPage inherits Rectangle {
         }
         ChipRow {
             outside: 6px;
-            Chip { text: @tr("Plan"); chosen: root.tab == Tab.plan; clicked => { root.tab = Tab.plan; } }
-            Chip { text: @tr("Expenses"); chosen: root.tab == Tab.expenses; clicked => { root.tab = Tab.expenses; } }
-            Chip { text: @tr("Balances"); chosen: root.tab == Tab.balances; clicked => { root.tab = Tab.balances; } }
-            Chip { text: @tr("People"); chosen: root.tab == Tab.people; clicked => { root.tab = Tab.people; } }
+            Chip { text: @tr("Plan"); chosen: root.tab == TripTab.plan; clicked => { root.tab = TripTab.plan; } }
+            Chip { text: @tr("Expenses"); chosen: root.tab == TripTab.expenses; clicked => { root.tab = TripTab.expenses; } }
+            Chip { text: @tr("Balances"); chosen: root.tab == TripTab.balances; clicked => { root.tab = TripTab.balances; } }
+            Chip { text: @tr("People"); chosen: root.tab == TripTab.people; clicked => { root.tab = TripTab.people; } }
+            Chip { text: @tr("Documents"); chosen: root.tab == TripTab.documents; clicked => { root.tab = TripTab.documents; } }
+            Chip { text: @tr("Journal"); chosen: root.tab == TripTab.journal; clicked => { root.tab = TripTab.journal; } }
         }
     }
 
@@ -224,7 +228,7 @@ export component TripPage inherits Rectangle {
         height: root.height - self.y;
         content-width: self.width;
         content-height: content.preferred-height;
-        property <Tab> tab: root.tab;
+        property <TripTab> tab: root.tab;
         changed tab => { self.content-y = 0; }
         property <int> day: Trips.day;
         changed day => { self.content-y = 0; }
@@ -234,10 +238,12 @@ export component TripPage inherits Rectangle {
             padding: Theme.margin;
             padding-top: 8px;
             padding-bottom: root.bottom-inset + Theme.margin;
-            if root.tab == Tab.plan: PlanTab { }
-            if root.tab == Tab.expenses: ExpensesTab { }
-            if root.tab == Tab.balances: BalancesTab { }
-            if root.tab == Tab.people: PeopleTab { }
+            if root.tab == TripTab.plan: PlanTab { }
+            if root.tab == TripTab.expenses: ExpensesTab { }
+            if root.tab == TripTab.balances: BalancesTab { }
+            if root.tab == TripTab.people: PeopleTab { }
+            if root.tab == TripTab.documents: DocumentsView { }
+            if root.tab == TripTab.journal: JournalPart { }
         }
     }
 
@@ -251,7 +257,7 @@ export component TripPage inherits Rectangle {
         bottom-inset: root.bottom-inset + Theme.margin;
         dismissed => { root.deleting = false; }
         Title { text: @tr("Delete “{}”?", Trips.trip.name); }
-        Label { text: @tr("Its plan, expenses, payments and people go with it. This can't be undone."); }
+        Label { text: @tr("Its plan, expenses, payments and people go with it. This can't be undone. Its documents and memories stay, without a trip."); }
         Button { text: @tr("Delete the trip"); clicked => { root.deleting = false; Trips.delete-trip(); } }
         Button { quiet: true; text: @tr("Keep it"); clicked => { root.deleting = false; } }
     }

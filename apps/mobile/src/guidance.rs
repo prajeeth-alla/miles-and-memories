@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use mm_domain::{Coordinate, Guide, Progress, Route, Say, Step, Turn};
 use mm_geo_client::{GeoClientError, TravelMode as Mode};
-use mm_map_core::{Follow, Location};
+use mm_map_core::{Follow, Location, Passed};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::app::{Controller, Failure, on, with_controller};
@@ -27,6 +27,8 @@ const TILT: f64 = 50.0;
 #[derive(Default)]
 pub(crate) struct GuidanceState {
     guide: RefCell<Option<Guide>>,
+    /// What was gone of the routes before this one.
+    behind: RefCell<Vec<Vec<Coordinate>>>,
     mode: Cell<Mode>,
     to: Cell<Option<Coordinate>>,
     /// Someone pressed "Start", and it begins with the route from here.
@@ -52,8 +54,11 @@ pub(crate) fn connect(ui: &App, controller: &std::rc::Rc<Controller>) {
     let guiding = ui.global::<Guiding>();
     guiding.on_start(on!(controller, c, || c.want_guidance()));
     guiding.on_start_there(on!(controller, c, || {
+        c.guidance.wanted.set(true);
         c.directions();
-        c.want_guidance();
+        if c.last_known().is_none() {
+            c.ask_where_i_am();
+        }
     }));
     guiding.on_stop(on!(controller, c, || c.end_guidance()));
     guiding.on_set_muted(on!(controller, c, |muted| c.report(c.set_muted(muted))));
@@ -114,6 +119,7 @@ impl Controller {
         };
         let state = &self.guidance;
         state.guide.replace(Some(guide));
+        state.behind.take();
         state.mode.set(mode);
         state.to.set(Some(to));
         state.shown.set(None);
@@ -171,15 +177,22 @@ impl Controller {
     pub(crate) fn guide_to(&self, location: Location, speed: Option<f64>) {
         let update = self.guidance.guide.borrow_mut().as_mut().map(|guide| {
             let progress = guide.update(location.at, location.accuracy, speed);
-            (words_of(guide, &progress), progress)
+            (words_of(guide, &progress), guide.passed(), progress)
         });
-        let Some((words, progress)) = update else { return };
+        let Some((words, passed, progress)) = update else { return };
         let before = self.guidance.shown.get();
         let heading =
             if progress.strayed { location.heading.or(before).unwrap_or(progress.heading) } else { progress.heading };
         self.guidance.shown.set(Some(heading));
         let shown = Location { at: progress.on_route, heading: Some(heading), ..location };
-        self.with_map(|map| map.show_location(Some(shown)));
+        // Who walks beside it, or left it, has no line to their feet.
+        let on_route = passed.last().is_some_and(|end| end.metres_to(progress.on_route) < 2.0);
+        let mut lines = self.guidance.behind.borrow().clone();
+        lines.push(passed);
+        self.with_map(|map| {
+            map.show_passed(Passed { lines, on_route });
+            map.show_location(Some(shown));
+        });
         self.with_ui(|ui| {
             let strings = ui.global::<Strings>();
             let guiding = ui.global::<Guiding>();
@@ -278,7 +291,8 @@ impl Controller {
         });
         // Without another way the old one still guides whoever comes back to it.
         if let Some(guide) = guide {
-            self.guidance.guide.replace(Some(guide));
+            let before = self.guidance.guide.replace(Some(guide));
+            self.guidance.behind.borrow_mut().extend(before.map(|before| before.passed()));
             if let Some(location) = self.last_known() {
                 self.guide_to(location, None);
             }

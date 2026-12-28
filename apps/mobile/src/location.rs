@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use mm_domain::{Coordinate, Fix, Track};
-use mm_map_core::{Follow, Location, MapEngine};
+use mm_map_core::{Follow, Location, MapEngine, PointerAction};
 
 use crate::LocationTrouble;
 use crate::app::{Controller, with_controller};
@@ -15,6 +15,13 @@ use crate::app::{Controller, with_controller};
 const STREETS: f64 = 15.0;
 /// Older than this, a position says little about now.
 const STALE: Duration = Duration::from_secs(60);
+/// A finger that moves less than this, in logical pixels, only touched. In a
+/// holder on a bike, none lies still.
+const SLOP: f32 = 16.0;
+/// Someone who looked around while being guided is driving on by then.
+const LOOK_AROUND: Duration = Duration::from_secs(8);
+/// Positions this good, in metres, are all taken, because the track weighs them.
+const GOOD: f64 = 30.0;
 
 #[derive(Default)]
 pub(crate) struct LocationState {
@@ -25,6 +32,10 @@ pub(crate) struct LocationState {
     /// Someone pressed the button, and wants to know why nothing happens.
     pressed: Cell<bool>,
     last: Cell<Option<(Location, Instant)>>,
+    /// Where a finger came down.
+    touched: Cell<Option<(f32, f32)>>,
+    /// When someone last moved the map themselves.
+    moved: Cell<Option<Instant>>,
     track: Cell<Track>,
 }
 
@@ -68,6 +79,32 @@ impl Controller {
         self.location.arrived.set(false);
         self.follow_from_afar();
         self.with_ui(|ui| ui.set_following(true));
+    }
+
+    /// Whether the map moves with this finger. Following ends only when it does.
+    pub(crate) fn finger(&self, action: PointerAction, x: f32, y: f32) -> bool {
+        let state = &self.location;
+        if action == PointerAction::Down {
+            state.touched.set(Some((x, y)));
+        }
+        if action != PointerAction::Move {
+            return true;
+        }
+        if state.following.get() {
+            if state.touched.get().is_some_and(|(from_x, from_y)| (x - from_x).hypot(y - from_y) < SLOP) {
+                return false;
+            }
+            self.stop_following();
+        }
+        state.moved.set(Some(Instant::now()));
+        true
+    }
+
+    /// Two fingers zoom around the position while the map follows it.
+    pub(crate) fn fingers(&self) {
+        if !self.location.following.get() {
+            self.location.moved.set(Some(Instant::now()));
+        }
     }
 
     pub(crate) fn stop_following(&self) {
@@ -128,6 +165,10 @@ impl Controller {
                     self.with_map(|map| map.show_location(Some(new)));
                 }
                 self.here_is_known();
+                let looks_around = self.location.moved.get().is_some_and(|at| at.elapsed() < LOOK_AROUND);
+                if self.is_guiding() && !self.location.following.get() && !looks_around {
+                    self.follow_location();
+                }
                 if self.location.following.get() {
                     self.move_map_to(new);
                 }
@@ -189,7 +230,7 @@ impl Controller {
 /// one, unless the good one is old.
 fn is_better(new: Location, last: Option<(Location, Duration)>) -> bool {
     let reach = |location: Location| if location.accuracy > 0.0 { location.accuracy } else { f64::MAX };
-    last.is_none_or(|(last, age)| age > Duration::from_secs(10) || reach(new) <= reach(last) * 1.5)
+    last.is_none_or(|(last, age)| age > Duration::from_secs(10) || reach(new) <= (reach(last) * 1.5).max(GOOD))
 }
 
 /// What the system reports, if it is a position on Earth.
@@ -214,6 +255,9 @@ mod tests {
         assert!(!is_better(network, Some((gps, Duration::from_secs(2)))));
         assert!(!is_better(unknown, Some((gps, Duration::from_secs(2)))));
         assert!(is_better(network, Some((gps, Duration::from_secs(11)))));
+        // Between houses the GPS gets worse, and is still the GPS.
+        let worse = location(15.5, 73.8, 22.0, f32::NAN).unwrap();
+        assert!(is_better(worse, Some((gps, Duration::from_secs(1)))));
         assert!(is_better(location(15.5, 73.8, 7.0, f32::NAN).unwrap(), Some((gps, Duration::from_secs(2)))));
     }
 

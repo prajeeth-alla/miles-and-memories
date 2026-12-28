@@ -2,17 +2,13 @@
 //! system's own file picker.
 
 use std::fs::File;
-use std::io::{Read, Write};
 use std::sync::{Mutex, PoisonError};
 
-use mm_offline_storage::{Backup, StorageError};
+use mm_offline_storage::{Backup, Restored, StorageError};
 
 use crate::app::{Controller, Failure, now_ms, with_controller};
 use crate::{App, Strings};
 use slint::{ComponentHandle, SharedString};
-
-/// More than anyone types, and little enough to hold in memory.
-const LARGEST: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(not(target_os = "android"), allow(dead_code, reason = "only Android has the picker so far"))]
@@ -35,7 +31,7 @@ pub(crate) fn picked(purpose: Purpose, file: Option<File>) {
 impl Controller {
     pub(crate) fn pick_backup(&self, purpose: Purpose) {
         self.say(|_| SharedString::default());
-        let name = format!("miles-and-memories-{}.json", jiff::Zoned::now().date());
+        let name = format!("miles-and-memories-{}.backup", jiff::Zoned::now().date());
         #[cfg(target_os = "android")]
         let result = crate::android::choose_file(purpose, &name);
         #[cfg(not(target_os = "android"))]
@@ -51,11 +47,12 @@ impl Controller {
             None => {}
             Some((purpose, None)) => self.backup_failed(purpose, &"the file can't be opened".into()),
             Some((Purpose::Save, Some(mut file))) => {
-                let json = self.storage.back_up(now_ms()).and_then(|backup| backup.to_json());
+                let backup = self.storage.back_up(now_ms());
+                let files = self.files.clone();
                 // The file may be in a cloud, which takes its time.
                 self.in_background(
                     Purpose::Save,
-                    move || Ok(file.write_all(&json?)?),
+                    move || Ok(backup?.write(&files, &mut file)?),
                     |controller, ()| {
                         controller.say(|strings| strings.invoke_backup_saved());
                         Ok(())
@@ -63,23 +60,22 @@ impl Controller {
                 );
             }
             Some((Purpose::Restore, Some(file))) => {
-                let read = move || {
-                    let mut json = Vec::new();
-                    if file.take(LARGEST + 1).read_to_end(&mut json)? as u64 > LARGEST {
-                        return Err(StorageError::Corrupt("too large for a backup".into()).into());
-                    }
-                    Ok(Backup::from_json(&json)?)
-                };
-                self.in_background(Purpose::Restore, read, |controller, backup| {
-                    let restored = controller.storage.restore(&backup)?;
+                let files = self.files.clone();
+                let read = move || Ok(Backup::read(file, &files)?);
+                self.in_background(Purpose::Restore, read, |controller, (backup, photos)| {
+                    let restored = controller.storage.restore(&backup).inspect_err(|_| {
+                        photos.iter().for_each(|photo| drop(controller.files.delete_photo(*photo)));
+                    })?;
                     controller.refresh_places()?;
                     controller.refresh_trips()?;
                     controller.say(|strings| {
-                        if restored.trips + restored.places == 0 {
-                            strings.invoke_nothing_to_restore()
-                        } else {
-                            strings.invoke_restored(restored.trips as i32, restored.places as i32)
+                        let Restored { trips, places, documents, memories } = restored;
+                        let all = [trips, places, documents, memories, photos.len()];
+                        if all == [0; 5] {
+                            return strings.invoke_nothing_to_restore();
                         }
+                        let [trips, places, documents, memories, photos] = all.map(|count| count as i32);
+                        strings.invoke_restored(trips, places, documents, memories, photos)
                     });
                     Ok(())
                 });

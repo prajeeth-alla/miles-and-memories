@@ -25,7 +25,9 @@ What exists, phase by phase. A line is here only if it works in the app, not if 
 | 3 | Budget of a trip against what was spent, by category | Emulator |
 | 5 | Expenses: equal, by amount, percent or parts; several payers; tax and tip; edit and delete with history | Emulator |
 | 5 | Balances in each currency, the fewest payments that settle them, and payments, also partial ones | Emulator |
-| 6 | Changing phones: a backup file to save and restore, and Android's encrypted backup | Emulator, with Android's test transport in place of Google's |
+| 6 | Documents: 8 kinds, with a reference, notes, pictures and PDFs; search and filter; behind the phone's lock, files encrypted; a warning before one ends, or if it ends before its trip ([how](adr/0011-documents-and-journal.md)) | Android emulator |
+| 6 | Journal: memories with photos, a day, a place, an album and highlights; places visited; a trip in numbers | Android emulator |
+| 6 | Changing phones: a backup file to save and restore, with the journal's photos, and Android's encrypted backup | Emulator, with Android's test transport in place of Google's |
 
 People on a trip are names on the phone until there are accounts and invitations.
 
@@ -38,11 +40,11 @@ People on a trip are names on the phone until there are accounts and invitations
 | 1 | Profiles, more languages | |
 | 2 | The phone's position on iOS | |
 | 2 | Search and routes for many people: the servers used now are for few ([why](adr/0008-search-and-routes.md)) | Servers of our own, or a provider |
-| 2 | Miles, attractions with pictures and descriptions, public transport, navigation | |
+| 2 | Miles, attractions with pictures and descriptions, public transport | |
 | 3 | Budgets by day, category or person | |
 | 4 | Invitations, guests, roles that are enforced, sync, live updates | A server that is reachable |
 | 5 | Splitting a receipt line by line: the engine does it, no form does | |
 | 5 | Exchange rates: currencies are kept apart instead | A choice of provider |
-| 6 | Documents, wallet, journal, safety, notifications | |
+| 6 | Safety, notifications, sharing a document or a memory with a trip, documents in a backup with a password, photos and files on iOS | |
 | 7 | Assistant | An API key for the server |
 | 8 | Audits, store releases | A signing key, an Apple Developer account, hosting |

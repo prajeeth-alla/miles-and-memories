@@ -13,18 +13,21 @@ use mm_map_core::{
     DownloadLimits, Frame, MapConfig, MapEngine, MapNotice, Pinch, Pointer, PointerAction, RegionPlan, RegionProgress,
     SavedRegion,
 };
-use mm_offline_storage::Storage;
+use mm_offline_storage::{Files, Storage};
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
 use crate::account::AccountState;
 use crate::backup::Purpose;
 use crate::explore::ExploreState;
 use crate::guidance::GuidanceState;
+use crate::journal::JournalState;
+use crate::keepsakes::KeepsakesState;
 use crate::location::LocationState;
 use crate::looks::{BASE_STYLE_URL, style_of};
 use crate::places::PlacesState;
 use crate::plan::PlanState;
 use crate::stats::FrameStats;
+use crate::wallet::WalletState;
 use crate::{App, Explore, MapType, Page, PointerPhase, RegionItem, Strings};
 
 /// Names the app to OpenFreeMap, as its terms ask of offline downloads.
@@ -53,6 +56,10 @@ pub(crate) struct Controller {
     pub(crate) explore: ExploreState,
     pub(crate) places: PlacesState,
     pub(crate) plan: PlanState,
+    pub(crate) files: Files,
+    pub(crate) keepsakes: KeepsakesState,
+    pub(crate) wallet: WalletState,
+    pub(crate) journal: JournalState,
     started: Instant,
     map: RefCell<Option<MapEngine>>,
     map_size: Cell<(u32, u32)>,
@@ -92,6 +99,10 @@ pub fn run(data_directory: &Path, started: Instant) -> Result<(), Failure> {
         explore: ExploreState::default(),
         places: PlacesState::default(),
         plan: PlanState::default(),
+        files: Files::open(data_directory)?,
+        keepsakes: KeepsakesState::default(),
+        wallet: WalletState::default(),
+        journal: JournalState::default(),
         started,
         map: RefCell::default(),
         map_size: Cell::default(),
@@ -108,13 +119,19 @@ pub fn run(data_directory: &Path, started: Instant) -> Result<(), Failure> {
     crate::looks::connect(&ui, &controller);
     crate::plan::connect(&ui, &controller);
     controller.refresh_places()?;
+    controller.start_wallet()?;
     controller.refresh_trips()?;
     connect(&ui, &controller);
     crate::trips::connect(&ui, &controller);
     crate::explore::connect(&ui, &controller);
+    crate::keepsakes::connect(&ui, &controller);
+    crate::wallet::connect(&ui, &controller);
+    crate::journal::connect(&ui, &controller);
     crate::guidance::connect(&ui, &controller);
     CONTROLLER.set(Some(Rc::clone(&controller)));
     controller.use_picked_file();
+    controller.use_taken_files();
+    controller.sweep_files();
     crate::account::connect(&ui, &controller);
     tracing::info!(elapsed_ms = started.elapsed().as_millis() as u64, "ui ready");
 
@@ -132,6 +149,7 @@ pub fn set_foreground(foreground: bool) {
         controller.foreground.set(foreground);
         controller.update_visibility();
         controller.update_location(false);
+        controller.wallet_in_front(foreground);
     });
 }
 
@@ -175,19 +193,18 @@ fn connect(ui: &App, controller: &Rc<Controller>) {
     ui.on_map_pointer(on!(controller, c, |id, phase, x, y| c.with_map(|map| {
         let action = match phase {
             PointerPhase::Down => PointerAction::Down,
-            PointerPhase::Move => {
-                c.stop_following();
-                PointerAction::Move
-            }
+            PointerPhase::Move => PointerAction::Move,
             PointerPhase::Up => PointerAction::Up,
             PointerPhase::Cancel => PointerAction::Cancel,
         };
-        map.pointer(Pointer { id: id.unsigned_abs(), action, x: x.into(), y: y.into() });
+        if c.finger(action, x, y) {
+            map.pointer(Pointer { id: id.unsigned_abs(), action, x: x.into(), y: y.into() });
+        }
     })));
     ui.on_locate(on!(controller, c, || c.locate()));
     ui.on_open_location_settings(on!(controller, c, || c.open_location_settings()));
     ui.on_map_pinch(on!(controller, c, |x, y, dx, dy, scale, degrees| c.with_map(|map| {
-        c.stop_following();
+        c.fingers();
         if degrees != 0.0 {
             c.leave_compass();
         }

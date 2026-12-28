@@ -6,10 +6,13 @@ use mm_domain::{Coordinate, SavedPlace};
 use rusqlite::{Connection, params};
 
 mod backup;
+mod files;
+mod keepsakes;
 mod routes;
 mod trips;
 
 pub use backup::{Backup, Restored};
+pub use files::Files;
 pub use trips::{ExpenseChange, HistoryEntry};
 
 /// Applied in order, each in a transaction with its `user_version`. Never edit
@@ -29,6 +32,7 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE saved_places ADD COLUMN list TEXT NOT NULL DEFAULT '';
     ALTER TABLE saved_places ADD COLUMN address TEXT NOT NULL DEFAULT '';",
     include_str!("migrations/4-plan.sql"),
+    include_str!("migrations/5-keepsakes.sql"),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -39,6 +43,8 @@ pub enum StorageError {
     NewerSchema { found: u32, known: u32 },
     #[error("the local database holds something invalid: {0}")]
     Corrupt(String),
+    #[error("a file can't be read or written: {0}")]
+    File(#[from] std::io::Error),
 }
 
 pub struct Storage {
