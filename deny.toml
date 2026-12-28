@@ -34,6 +34,8 @@ private = { ignore = true }
 multiple-versions = "allow"
 wildcards = "deny"
 allow-wildcard-paths = true
+# Belongs to the exception for RUSTSEC-2026-0724 in .cargo/audit.toml.
+deny = [{ crate = "zbus:<5.19.1", reason = "RUSTSEC-2026-0724" }]
 
 [sources]
 unknown-registry = "deny"

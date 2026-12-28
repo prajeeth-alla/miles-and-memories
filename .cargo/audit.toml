@@ -5,4 +5,9 @@ ignore = [
     # others. mln-rs 0.0.28 doesn't take the fixed rusqlite 0.41 yet: remove
     # this when it does, and before the app ever opens a file it was given.
     "RUSTSEC-2026-0459",
+    # zbus, which only the desktop build on Linux has. 5.19.1 fixes it, and
+    # Cargo.lock has that, but the advisory doesn't say so yet. Remove this when
+    # it does: https://github.com/rustsec/advisory-db/pull/3841. Until then
+    # deny.toml refuses the versions before.
+    "RUSTSEC-2026-0724",
 ]
